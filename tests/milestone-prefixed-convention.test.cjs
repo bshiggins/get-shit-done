@@ -1,0 +1,172 @@
+/**
+ * GSD Tools Tests — Milestone-prefixed phase ID convention (W021)
+ *
+ * Covers:
+ *   - W021 fires when a phase ID's integer prefix doesn't match its
+ *     enclosing milestone section heading (`## [GSD] v2.0 — …` with
+ *     `### Phase 1.01: …` inside).
+ *   - W021 does NOT fire when the prefix matches (`## v1.0` + `### Phase 1.01`).
+ *   - W021 does NOT fire for sentinel ranges (`### Phase 999.1`,
+ *     `### Phase 0.1`) — `getMilestoneFromPhaseId` returns null.
+ *   - W021 does NOT fire when the ROADMAP has no milestone section
+ *     headings (free-form roadmap — section milestone is null).
+ *   - `gsd-tools roadmap validate` returns the same JSON shape as
+ *     `gsd-tools validate consistency` for a clean project.
+ */
+
+const { test, describe, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+function writeRoadmap(tmpDir, content) {
+  fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), content);
+}
+
+function writeStateMd(tmpDir, milestone = 'v2.0') {
+  fs.writeFileSync(
+    path.join(tmpDir, '.planning', 'STATE.md'),
+    `---\nmilestone: ${milestone}\n---\n\n# State\n`
+  );
+}
+
+function writeConfigJson(tmpDir, overrides = {}) {
+  fs.writeFileSync(
+    path.join(tmpDir, '.planning', 'config.json'),
+    JSON.stringify({ model_profile: 'balanced', commit_docs: true, ...overrides }, null, 2)
+  );
+}
+
+function parseValidateOutput(result) {
+  assert.ok(result.success, `Command failed: ${result.error}\nOutput: ${result.output}`);
+  return JSON.parse(result.output);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// W021: Milestone prefix mismatch
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('W021: Milestone prefix mismatch', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  test('matching prefix and section (v1.0 + Phase 1.01) -> no W021', () => {
+    writeRoadmap(tmpDir, [
+      '# Roadmap',
+      '',
+      '## [GSD] v1.0 — Foo',
+      '',
+      '### Phase 1.01: Setup',
+      '',
+    ].join('\n'));
+    writeStateMd(tmpDir, 'v1.0');
+    writeConfigJson(tmpDir);
+
+    const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
+    assert.ok(
+      !out.warnings.some(w => typeof w === 'object' && w.code === 'W021'),
+      `Did not expect W021: ${JSON.stringify(out.warnings)}`
+    );
+  });
+
+  test('mismatched prefix (v2.0 section, Phase 1.01) -> W021 fires', () => {
+    writeRoadmap(tmpDir, [
+      '# Roadmap',
+      '',
+      '## [GSD] v2.0 — Bar',
+      '',
+      '### Phase 1.01: Mismatch',
+      '',
+    ].join('\n'));
+    writeStateMd(tmpDir, 'v2.0');
+    writeConfigJson(tmpDir);
+
+    const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
+    const w021 = out.warnings.find(w => typeof w === 'object' && w.code === 'W021');
+    assert.ok(w021, `Expected W021 in warnings: ${JSON.stringify(out.warnings)}`);
+    assert.equal(w021.phase, '1.01');
+    assert.equal(w021.expected, 'v2.0');
+    assert.equal(w021.actual, 'v1.0');
+    assert.ok(typeof w021.message === 'string' && w021.message.includes('1.01'));
+  });
+
+  test('sentinel range (Phase 999.1 inside v2.0 section) -> no W021', () => {
+    writeRoadmap(tmpDir, [
+      '# Roadmap',
+      '',
+      '## [GSD] v2.0 — Bar',
+      '',
+      '### Phase 999.1: Backlog item',
+      '',
+    ].join('\n'));
+    writeStateMd(tmpDir, 'v2.0');
+    writeConfigJson(tmpDir);
+
+    const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
+    assert.ok(
+      !out.warnings.some(w => typeof w === 'object' && w.code === 'W021'),
+      `Did not expect W021 for sentinel 999.1: ${JSON.stringify(out.warnings)}`
+    );
+  });
+
+  test('sentinel range (Phase 0.1 spike inside v2.0 section) -> no W021', () => {
+    writeRoadmap(tmpDir, [
+      '# Roadmap',
+      '',
+      '## [GSD] v2.0 — Bar',
+      '',
+      '### Phase 0.1: Research spike',
+      '',
+    ].join('\n'));
+    writeStateMd(tmpDir, 'v2.0');
+    writeConfigJson(tmpDir);
+
+    const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
+    assert.ok(
+      !out.warnings.some(w => typeof w === 'object' && w.code === 'W021'),
+      `Did not expect W021 for sentinel 0.1: ${JSON.stringify(out.warnings)}`
+    );
+  });
+
+  test('free-form roadmap (no milestone heading) -> no W021, no throw', () => {
+    writeRoadmap(tmpDir, [
+      '# Roadmap',
+      '',
+      '### Phase 1: Setup',
+      '### Phase 2: Build',
+      '',
+    ].join('\n'));
+    writeConfigJson(tmpDir);
+
+    const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
+    assert.ok(
+      !out.warnings.some(w => typeof w === 'object' && w.code === 'W021'),
+      `Did not expect W021 in free-form roadmap: ${JSON.stringify(out.warnings)}`
+    );
+  });
+
+  test('`roadmap validate` and `validate consistency` return the same shape', () => {
+    writeRoadmap(tmpDir, [
+      '# Roadmap',
+      '',
+      '## [GSD] v1.0 — Foo',
+      '',
+      '### Phase 1.01: Setup',
+      '',
+    ].join('\n'));
+    writeStateMd(tmpDir, 'v1.0');
+    writeConfigJson(tmpDir);
+
+    const rmap = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
+    const consist = parseValidateOutput(runGsdTools('validate consistency', tmpDir));
+
+    // Same top-level keys / passed flag / warning_count.
+    assert.deepEqual(Object.keys(rmap).sort(), Object.keys(consist).sort());
+    assert.equal(rmap.passed, consist.passed);
+    assert.equal(rmap.warning_count, consist.warning_count);
+  });
+});
