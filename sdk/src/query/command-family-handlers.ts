@@ -12,6 +12,7 @@ import {
 } from './state-mutation.js';
 import { roadmapAnalyze, roadmapGetPhase, roadmapAnnotateDependencies } from './roadmap.js';
 import { roadmapUpdatePlanProgress } from './roadmap-update-plan-progress.js';
+import { roadmapUpgrade } from './roadmap-upgrade.js';
 import {
   verifyPlanStructure, verifyPhaseCompleteness, verifyReferences,
   verifyCommits, verifyArtifacts, verifySchemaDrift,
@@ -63,6 +64,7 @@ export const FAMILY_HANDLERS: Record<string, Readonly<Record<string, QueryHandle
     'roadmap.update-plan-progress': roadmapUpdatePlanProgress,
     'roadmap.annotate-dependencies': roadmapAnnotateDependencies,
     'roadmap.validate': validateConsistency,
+    'roadmap.upgrade': roadmapUpgrade,
   },
   verify: {
     'verify.plan-structure': verifyPlanStructure,

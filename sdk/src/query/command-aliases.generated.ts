@@ -96,6 +96,7 @@ export const ROADMAP_COMMAND_ALIASES: readonly FamilyCommandAlias[] = [
   { canonical: 'roadmap.update-plan-progress', aliases: ['roadmap update-plan-progress'], subcommand: 'update-plan-progress', mutation: true },
   { canonical: 'roadmap.annotate-dependencies', aliases: ['roadmap annotate-dependencies'], subcommand: 'annotate-dependencies', mutation: true },
   { canonical: 'roadmap.validate', aliases: ['roadmap validate'], subcommand: 'validate', mutation: false },
+  { canonical: 'roadmap.upgrade', aliases: ['roadmap upgrade'], subcommand: 'upgrade', mutation: true },
 ] as const;
 
 export interface NonFamilyCommandAlias {
