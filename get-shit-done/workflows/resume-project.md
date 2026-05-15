@@ -241,6 +241,7 @@ Resume-specific exception: do **not** emit `/clear then:` here. Resume is alread
   ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
   **{phase}-{plan}: [Plan Name]** — [objective from PLAN.md]
+  **Phase directory:** `${DIR_PATH}` — compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`. If the helper returns null (sentinel / unparseable), fall back to a glob `.planning/phases/*{phase}*` and pick the unique match.
 
   `/gsd:execute-phase {phase} ${GSD_WS}`
 
@@ -253,6 +254,7 @@ Resume-specific exception: do **not** emit `/clear then:` here. Resume is alread
   ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
   **Phase [N]: [Name]** — [Goal from ROADMAP.md]
+  **Phase directory:** `${DIR_PATH}` — compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`. If the helper returns null (sentinel / unparseable), fall back to a glob `.planning/phases/*[N]*` and pick the unique match.
 
   `/gsd:plan-phase [phase-number] ${GSD_WS}`
 
