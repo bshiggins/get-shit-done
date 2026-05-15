@@ -490,9 +490,13 @@ export async function extractNextMilestoneSection(
  * Port of searchPhaseInContent from roadmap.cjs lines 14-73.
  */
 function searchPhaseInContent(content: string, escapedPhase: string, phaseNum: string): PhaseSection | null {
-  // Match "## Phase X:", "### Phase X:", or "#### Phase X:" with optional name
+  // Match "## Phase X:", "### Phase X:", or "#### Phase X:" with optional name.
+  // The optional `(?:\[[^\]]+\]\s*)?` group tolerates a `[bracket-token] `
+  // prefix between the heading hashes and "Phase" (e.g. `### [GSD] Phase 2.01:`),
+  // per phase 2.01 D-03. Character class `[^\]]+` is bracket-strict (no nesting),
+  // bounded, and non-capturing — does not affect existing captures.
   const phasePattern = new RegExp(
-    `#{2,4}\\s*Phase\\s+${escapedPhase}:\\s*([^\\n]+)`,
+    `#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*)?Phase\\s+${escapedPhase}:\\s*([^\\n]+)`,
     'i'
   );
   const headerMatch = content.match(phasePattern);
@@ -648,8 +652,11 @@ export const roadmapAnalyze: QueryHandler = async (_args, projectDir, workstream
   const content = await extractCurrentMilestone(rawContent, projectDir, workstream);
   const phasesDir = planningPaths(projectDir, workstream).phases;
 
-  // IMPORTANT: Create regex INSIDE the function to avoid /g lastIndex persistence
-  const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
+  // IMPORTANT: Create regex INSIDE the function to avoid /g lastIndex persistence.
+  // The optional `(?:\[[^\]]+\]\s*)?` group tolerates a `[bracket-token] ` prefix
+  // between the heading hashes and "Phase" (e.g. `### [GSD] Phase 2.01:`),
+  // per phase 2.01 D-03. Non-capturing — does not shift capture indices.
+  const phasePattern = /#{2,4}\s*(?:\[[^\]]+\]\s*)?Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
   const phases: Array<Record<string, unknown>> = [];
   let match: RegExpExecArray | null;
 
