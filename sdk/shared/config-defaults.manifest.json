@@ -10,6 +10,7 @@
   "resolve_model_ids": false,
   "context_window": 200000,
   "phase_naming": "sequential",
+  "phase_id_convention": null,
   "project_code": null,
   "mode": "interactive",
   "claude_md_path": "./CLAUDE.md",
