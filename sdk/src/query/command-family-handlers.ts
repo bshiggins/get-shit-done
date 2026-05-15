@@ -62,6 +62,7 @@ export const FAMILY_HANDLERS: Record<string, Readonly<Record<string, QueryHandle
     'roadmap.get-phase': roadmapGetPhase,
     'roadmap.update-plan-progress': roadmapUpdatePlanProgress,
     'roadmap.annotate-dependencies': roadmapAnnotateDependencies,
+    'roadmap.validate': validateConsistency,
   },
   verify: {
     'verify.plan-structure': verifyPlanStructure,

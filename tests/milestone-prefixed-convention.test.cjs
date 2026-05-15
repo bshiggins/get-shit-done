@@ -68,7 +68,7 @@ describe('W021: Milestone prefix mismatch', () => {
 
     const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
     assert.ok(
-      !out.warnings.some(w => typeof w === 'object' && w.code === 'W021'),
+      !out.warnings.some(w => typeof w === 'string' && w.includes('[W021]')),
       `Did not expect W021: ${JSON.stringify(out.warnings)}`
     );
   });
@@ -86,12 +86,11 @@ describe('W021: Milestone prefix mismatch', () => {
     writeConfigJson(tmpDir);
 
     const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
-    const w021 = out.warnings.find(w => typeof w === 'object' && w.code === 'W021');
+    const w021 = out.warnings.find(w => typeof w === 'string' && w.includes('[W021]'));
     assert.ok(w021, `Expected W021 in warnings: ${JSON.stringify(out.warnings)}`);
-    assert.equal(w021.phase, '1.01');
-    assert.equal(w021.expected, 'v2.0');
-    assert.equal(w021.actual, 'v1.0');
-    assert.ok(typeof w021.message === 'string' && w021.message.includes('1.01'));
+    assert.ok(w021.includes('1.01'), `W021 should reference phase 1.01: ${w021}`);
+    assert.ok(w021.includes('v2.0'), `W021 should reference section v2.0: ${w021}`);
+    assert.ok(w021.includes('v1.0'), `W021 should reference derived v1.0: ${w021}`);
   });
 
   test('sentinel range (Phase 999.1 inside v2.0 section) -> no W021', () => {
@@ -108,7 +107,7 @@ describe('W021: Milestone prefix mismatch', () => {
 
     const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
     assert.ok(
-      !out.warnings.some(w => typeof w === 'object' && w.code === 'W021'),
+      !out.warnings.some(w => typeof w === 'string' && w.includes('[W021]')),
       `Did not expect W021 for sentinel 999.1: ${JSON.stringify(out.warnings)}`
     );
   });
@@ -127,7 +126,7 @@ describe('W021: Milestone prefix mismatch', () => {
 
     const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
     assert.ok(
-      !out.warnings.some(w => typeof w === 'object' && w.code === 'W021'),
+      !out.warnings.some(w => typeof w === 'string' && w.includes('[W021]')),
       `Did not expect W021 for sentinel 0.1: ${JSON.stringify(out.warnings)}`
     );
   });
@@ -144,7 +143,7 @@ describe('W021: Milestone prefix mismatch', () => {
 
     const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
     assert.ok(
-      !out.warnings.some(w => typeof w === 'object' && w.code === 'W021'),
+      !out.warnings.some(w => typeof w === 'string' && w.includes('[W021]')),
       `Did not expect W021 in free-form roadmap: ${JSON.stringify(out.warnings)}`
     );
   });
