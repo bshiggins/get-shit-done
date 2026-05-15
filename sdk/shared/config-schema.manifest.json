@@ -82,6 +82,7 @@
     "learnings.max_inject",
     "project_code",
     "phase_naming",
+    "phase_id_convention",
     "manager.flags.discuss",
     "manager.flags.plan",
     "manager.flags.execute",
