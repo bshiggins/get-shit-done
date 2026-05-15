@@ -27,6 +27,7 @@ import { SUPPORTED_RUNTIMES, type Runtime } from '../model-catalog.js';
 import { workspacePlanningPaths, resolveWorkspaceContext, type PlanningPaths } from './workspace.js';
 export { stateExtractField } from './state-document.js';
 import { relPlanningPath, validateWorkstreamName } from '../workstream-utils.js';
+import { generatePhaseSlug } from './phase-lifecycle-policy.js';
 
 // ─── Runtime-aware agents directory resolution ─────────────────────────────
 
@@ -214,6 +215,118 @@ export function normalizePhaseName(phase: string): string {
   }
   // Custom phase IDs (e.g. PROJ-42, AUTH-101): return as-is
   return str;
+}
+
+// ─── SENTINEL_RANGES / isSentinelPhaseId ────────────────────────────────────
+
+/**
+ * Sentinel top-integer ranges that are explicitly outside the milestone
+ * numbering scheme.
+ *
+ * Per Phase 2.01 D-07:
+ *   - `0.NN`   → research spikes / pre-milestone exploration
+ *   - `999.NN` → backlog (carekit precedent — `Phase 999.1` etc.)
+ *
+ * `getMilestoneFromPhaseId` returns `null` for any phase ID whose top
+ * integer falls in this set; milestone-filtering call sites skip them
+ * when computing "current milestone phases."
+ */
+export const SENTINEL_RANGES: ReadonlySet<number> = new Set([0, 999]);
+
+/**
+ * Return true when the phase ID's top integer falls in `SENTINEL_RANGES`.
+ *
+ * Calls `normalizePhaseName` internally first (Pitfall 5 guard — unpadded
+ * ROADMAP forms like `'999.1'` and prefixed forms like `'GSD-999.1'` are
+ * accepted). Empty / non-matching input returns `false`.
+ *
+ * @param phaseId - Phase ID string in any accepted form
+ * @returns `true` if the top integer is 0 or 999, else `false`
+ */
+export function isSentinelPhaseId(phaseId: string): boolean {
+  const normalized = normalizePhaseName(String(phaseId));
+  const match = normalized.match(/^(\d+)/);
+  if (!match) return false;
+  return SENTINEL_RANGES.has(parseInt(match[1]!, 10));
+}
+
+// ─── getMilestoneFromPhaseId ────────────────────────────────────────────────
+
+/**
+ * Derive the milestone version string from a phase ID.
+ *
+ * Top-integer rule (Phase 2.01 D-08): the top decimal-prefix integer of the
+ * phase ID determines milestone membership regardless of decimal depth.
+ *   - `'2.01'`  → `'v2.0'`
+ *   - `'2.1'`   → `'v2.0'` (unpadded ROADMAP form normalized internally)
+ *   - `'2.4.1'` → `'v2.0'` (deep decomposition; top integer wins)
+ *   - `'GSD-2.01'` → `'v2.0'` (project_code prefix stripped)
+ *
+ * Returns `null` for sentinel ranges per D-07 (`999.NN` backlog, `0.NN`
+ * research spikes) and for empty / non-matching input.
+ *
+ * Calls `normalizePhaseName` internally first (Pitfall 5 guard — callers
+ * never need to pre-normalize).
+ *
+ * @param phaseId - Phase ID string in any accepted form
+ * @returns `v{N}.0` for in-band phases, `null` for sentinel / empty input
+ */
+export function getMilestoneFromPhaseId(phaseId: string): string | null {
+  const normalized = normalizePhaseName(String(phaseId));
+  if (isSentinelPhaseId(normalized)) return null;
+  const match = normalized.match(/^(\d+)/);
+  if (!match) return null;
+  return `v${parseInt(match[1]!, 10)}.0`;
+}
+
+// ─── getPhaseDirFromPhaseId ─────────────────────────────────────────────────
+
+/**
+ * Compute the canonical phase directory name from a phase ID.
+ *
+ * Mirrors `computeExpectedPhaseDirName` in `init.ts:127` but is public for
+ * downstream consumers (statusline, migration tool, handoff disclosure).
+ *
+ *   - `('2.01', 'milestone-prefixed-phase-ids-migration', 'GSD')`
+ *       → `'GSD-02.01-milestone-prefixed-phase-ids-migration'`
+ *   - `('2.1', 'foo bar', '')` → `'02.01-foo-bar'`
+ *   - `('2.01', null)` → `'02.01'` (padded phase ID alone — Assumption A2;
+ *     enables partial-match use cases like dir prefix scanning)
+ *   - Slug computation failure returns `null` (e.g. all non-alphanumeric
+ *     phaseName collapsing to empty).
+ *
+ * **Security (STRIDE Tampering — Path Traversal):** This helper returns a
+ * string; it does NOT construct filesystem paths. Callers that join the
+ * result to a FS path MUST validate against `../` and path separators
+ * before doing so (see `assertSafePhaseDirName` in `phase-lifecycle-policy.ts`).
+ *
+ * @param phaseId - Phase ID string in any accepted form (`'2.01'`, `'2.1'`, `'GSD-2.01'`)
+ * @param phaseName - Optional human-readable phase name (kebab-cased internally)
+ * @param projectCode - Optional project code prefix (e.g. `'GSD'`, `'CK'`)
+ * @returns Canonical dir name, padded phase ID alone (if `phaseName` is null),
+ *          or `null` if the slug cannot be derived from a non-null `phaseName`
+ */
+export function getPhaseDirFromPhaseId(
+  phaseId: string,
+  phaseName: string | null = null,
+  projectCode: string = '',
+): string | null {
+  // Hybrid D-06 dir form: pad top integer (via normalizePhaseName) AND pad
+  // each single-digit sub-decimal segment to 2 digits so the canonical dir
+  // name matches `02.01` for ROADMAP-sourced `2.1` input. ROADMAP itself
+  // keeps the unpadded form per D-06; padding is dir-only.
+  const topPadded = normalizePhaseName(String(phaseId));
+  // Pad single-digit decimal segments to 2 digits (`.1` → `.01`).
+  // Leave segments that are already 2+ digits alone (no widening past 2).
+  const paddedNum = topPadded.replace(
+    /\.(\d+)/g,
+    (_m, digits: string) => `.${digits.padStart(2, '0')}`,
+  );
+  if (!phaseName) return paddedNum;
+  const slug = generatePhaseSlug(phaseName);
+  if (!slug) return null;
+  const prefix = projectCode ? `${projectCode}-` : '';
+  return `${prefix}${paddedNum}-${slug}`;
 }
 
 // ─── comparePhaseNum ────────────────────────────────────────────────────────
