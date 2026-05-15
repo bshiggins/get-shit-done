@@ -1684,6 +1684,7 @@ Verification: {Passed | Passed with override | Skipped}
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
 **Execute Phase {X}** — run all {N} plans
+**Phase directory:** `${DIR_PATH}` — compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`. If the helper returns null (sentinel / unparseable), fall back to a glob `.planning/phases/*{X}*` and pick the unique match.
 
 /clear then:
 
