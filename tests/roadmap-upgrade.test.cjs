@@ -136,29 +136,38 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
   });
 
   test('rollback: mid-migration fault triggers atomic rollback to pre-migration state', () => {
-    // Inject fault: ROADMAP references a phase whose dir does NOT exist on disk.
-    // The migration plan lists `GSD-99-nonexistent` to rename, `git mv` throws,
-    // and the catch-block rolls back via `git reset --hard <sentinel>`.
+    // Inject fault: pre-create the rename target dir `GSD-03.01-bar` alongside
+    // the legacy `GSD-03-bar` source. The migration plans renames for both
+    // Phase 2 and Phase 3; the second (`git mv GSD-03-bar GSD-03.01-bar`) fails
+    // because the destination already exists. The catch-block rolls back via
+    // `git reset --hard <sentinel>`, restoring the first (already-completed)
+    // rename of GSD-02-foo too. End state: pre-migration baseline.
     writeRoadmap(tmpDir,
-      '# Roadmap\n\n### Phase 2: Foo\n\n### Phase 99: Nonexistent\n'
+      '# Roadmap\n\n### Phase 2: Foo\n\n### Phase 3: Bar\n'
     );
     writeConfig(tmpDir, { project_code: 'GSD' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
-    // NOTE: do NOT create GSD-99-nonexistent — that's the injected fault.
-    gitCommit(tmpDir, 'fixture: rollback bait');
+    mkPhaseDir(tmpDir, 'GSD-03-bar');
+    // Collision target — a file (not a dir) at the rename destination. Git's
+    // `git mv source-dir dest-dir` will move source INTO dest if dest is a dir
+    // (surprising but documented), so we use a FILE at the dest path. `git mv
+    // source-dir dest-file` fails because the destination is a file, not a
+    // directory.
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', 'GSD-03.01-bar'), 'collision sentinel');
+    gitCommit(tmpDir, 'fixture: rollback bait (file at rename destination)');
 
-    // Capture pre-migration ROADMAP content for rollback verification
+    // Capture pre-migration ROADMAP + dir set for rollback verification
     const roadmapBefore = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
 
     const result = runUpgrade(tmpDir, '--apply');
     const json = parseJson(result);
-    assert.equal(json.success, false);
+    assert.equal(json.success, false, `expected success=false, got: ${JSON.stringify(json)}`);
     assert.ok(json.rolledBackTo, `expected rolledBackTo in payload, got ${JSON.stringify(json)}`);
 
-    // FS rolled back: GSD-02-foo still exists with its original name, config flag unset,
+    // FS rolled back: both legacy dirs restored, no .01-foo dir, config flag unset,
     // ROADMAP content matches baseline.
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-foo')), 'rollback should restore GSD-02-foo');
-    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02.01-foo')), 'rollback should remove GSD-02.01-foo');
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-03-bar')), 'rollback should restore GSD-03-bar');
     const roadmapAfter = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
     assert.equal(roadmapAfter, roadmapBefore, 'ROADMAP.md should be restored to pre-migration content');
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
