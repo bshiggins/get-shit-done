@@ -9,4 +9,5 @@ export const ROADMAP_COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
   { family: 'roadmap', canonical: 'roadmap.update-plan-progress', aliases: ['roadmap update-plan-progress'], mutation: true, outputMode: 'json' },
   { family: 'roadmap', canonical: 'roadmap.annotate-dependencies', aliases: ['roadmap annotate-dependencies'], mutation: true, outputMode: 'json' },
   { family: 'roadmap', canonical: 'roadmap.validate', aliases: ['roadmap validate'], mutation: false, outputMode: 'json' },
+  { family: 'roadmap', canonical: 'roadmap.upgrade', aliases: ['roadmap upgrade'], mutation: true, outputMode: 'json' },
 ] as const;

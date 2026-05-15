@@ -21,6 +21,11 @@ function routeRoadmapCommand({ roadmap, args, cwd, raw, error }) {
     // verify.cjs does not require this router. See GSD-02.01-05 plan §Step 3.
     const verify = require('./verify.cjs');
     verify.cmdValidateConsistency(cwd, raw);
+  } else if (subcommand === 'upgrade') {
+    // GSD-02.01-06 — phase-ID convention migration tool. Dry-run by default;
+    // `--apply` opt-in mutates atomically via HEAD-sha git sentinel.
+    const roadmapUpgrade = require('./roadmap-upgrade.cjs');
+    roadmapUpgrade.cmdRoadmapUpgrade(cwd, args.slice(2), raw);
   } else {
     error(`Unknown roadmap subcommand. Available: ${ROADMAP_SUBCOMMANDS.join(', ')}`);
   }

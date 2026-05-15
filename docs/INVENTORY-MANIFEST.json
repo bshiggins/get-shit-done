@@ -302,6 +302,7 @@
       "project-root.generated.cjs",
       "review-reviewer-selection.cjs",
       "roadmap-command-router.cjs",
+      "roadmap-upgrade.cjs",
       "roadmap.cjs",
       "runtime-homes.cjs",
       "schema-detect.cjs",

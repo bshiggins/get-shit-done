@@ -557,6 +557,14 @@ const ROADMAP_COMMAND_ALIASES = [
     ],
     "subcommand": "validate",
     "mutation": false
+  },
+  {
+    "canonical": "roadmap.upgrade",
+    "aliases": [
+      "roadmap upgrade"
+    ],
+    "subcommand": "upgrade",
+    "mutation": true
   }
 ];
 
