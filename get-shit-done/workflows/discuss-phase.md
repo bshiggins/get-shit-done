@@ -417,6 +417,7 @@ Created: .planning/phases/${PADDED_PHASE}-${SLUG}/${PADDED_PHASE}-CONTEXT.md
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
 **Phase ${PHASE}: [Name]** — [Goal from ROADMAP.md]
+**Phase directory:** `${DIR_PATH}` — compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`. If the helper returns null (sentinel / unparseable), fall back to a glob `.planning/phases/*${PHASE}*` and pick the unique match.
 
 `/clear` then:
 
