@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { loadConfig, normalizePhaseName, escapeRegex, findPhaseInternal, getMilestoneInfo, stripShippedMilestones, extractCurrentMilestone, output, error, checkAgentsInstalled, CONFIG_DEFAULTS, inspectWorktreeHealth } = require('./core.cjs');
+const { getMilestoneFromPhaseId } = require('./helpers.generated.cjs');
 const { execGit, platformReadSync: safeReadFile, platformWriteSync } = require('./shell-command-projection.cjs');
 const { planningDir } = require('./planning-workspace.cjs');
 const { extractFrontmatter, parseMustHavesBlock } = require('./frontmatter.cjs');
@@ -464,6 +465,58 @@ function collectDiskPhases(planBase) {
   return diskPhases;
 }
 
+/**
+ * W021 — Milestone-prefix mismatch check (Phase 2.01, D-09).
+ *
+ * Case B from PLAN: section-to-milestone mapping is NOT exposed by the
+ * existing ROADMAP parsers, so we walk the text line-by-line, track the
+ * current milestone section heading (`## [bracket] vN.M …`), and for each
+ * phase heading (`### Phase X.Y: …`) compare `getMilestoneFromPhaseId(X.Y)`
+ * to the enclosing section's milestone. Sentinel ranges (`999.NN`, `0.NN`)
+ * return null from the helper and are skipped (no W021).
+ *
+ * Pushes structured warning objects of the shape
+ *   { code: 'W021', phase, expected, actual, message }
+ * onto the `warnings` array (alongside the legacy string warnings).
+ * Both shapes are tolerated by `/gsd:health` routing; structured form
+ * matches the W001–W015 catalog in `cmdValidateHealth`.
+ */
+function checkMilestonePrefixMismatch(roadmapContent, warnings) {
+  const lines = roadmapContent.split('\n');
+  // Section-heading regex: `## [bracket-token] vN.M — Title` or `## vN.M …`.
+  // Bounded character class for bracket token (T-2.01-05-01 mitigation).
+  const sectionRe = /^#{1,3}\s+(?:\[[^\]]+\]\s*)?[^\n]*?(v\d+\.\d+)/;
+  // Phase-heading regex matches W001-W020 pattern at line 485 plus the
+  // bracket-token tolerance landed in Plan 02 (D-03).
+  const phaseRe = /^#{2,4}\s*(?:\[[^\]]+\]\s*)?Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:/i;
+
+  let currentSectionMilestone = null;
+
+  for (const line of lines) {
+    const sectionMatch = line.match(sectionRe);
+    if (sectionMatch && !phaseRe.test(line)) {
+      // Section heading (NOT a phase heading that happens to mention vX.Y).
+      currentSectionMilestone = sectionMatch[1];
+      continue;
+    }
+    const phaseMatch = line.match(phaseRe);
+    if (!phaseMatch) continue;
+    if (!currentSectionMilestone) continue; // free-form roadmap — skip silently
+    const phaseId = phaseMatch[1];
+    const expected = getMilestoneFromPhaseId(phaseId);
+    if (expected === null) continue; // sentinel range — skip silently
+    if (expected !== currentSectionMilestone) {
+      warnings.push({
+        code: 'W021',
+        phase: phaseId,
+        expected: currentSectionMilestone,
+        actual: expected,
+        message: `Phase ${phaseId}: integer prefix implies ${expected} but is listed under ${currentSectionMilestone} section`,
+      });
+    }
+  }
+}
+
 function cmdValidateConsistency(cwd, raw) {
   const planBase = planningDir(cwd);
   const roadmapPath = path.join(planBase, 'ROADMAP.md');
@@ -568,6 +621,12 @@ function cmdValidateConsistency(cwd, raw) {
       }
     } catch { /* intentionally empty */ }
   }
+
+  // W021: Milestone-prefix mismatch (Phase 2.01, D-09).
+  // Pass the raw ROADMAP content (pre-`extractCurrentMilestone`) so the
+  // section-heading walker sees every milestone-section header in the file.
+  // The check is read-only over the warnings array and idempotent.
+  checkMilestonePrefixMismatch(roadmapContentRaw, warnings);
 
   const passed = errors.length === 0;
   output({ passed, errors, warnings, warning_count: warnings.length }, raw, passed ? 'passed' : 'failed');
