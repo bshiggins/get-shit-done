@@ -244,6 +244,7 @@ Read its `<objective>` section.
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
 **{phase}-{plan}: [Plan Name]** — [objective summary from PLAN.md]
+**Phase directory:** `${DIR_PATH}` — compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`. If the helper returns null (sentinel / unparseable), fall back to a glob `.planning/phases/*{phase}*` and pick the unique match.
 
 `/clear` then:
 
@@ -273,6 +274,7 @@ PHASE_HAS_UI=$(echo "$PHASE_SECTION" | grep -qi "UI hint.*yes" && echo "true" ||
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
 **Phase {N}: {Name}** — {Goal from ROADMAP.md}
+**Phase directory:** `${DIR_PATH}` — compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`. If the helper returns null (sentinel / unparseable), fall back to a glob `.planning/phases/*{N}*` and pick the unique match.
 <sub>✓ Context gathered, ready to plan</sub>
 
 `/clear` then:
@@ -290,6 +292,7 @@ PHASE_HAS_UI=$(echo "$PHASE_SECTION" | grep -qi "UI hint.*yes" && echo "true" ||
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
 **Phase {N}: {Name}** — {Goal from ROADMAP.md}
+**Phase directory:** `${DIR_PATH}` — compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`. If the helper returns null (sentinel / unparseable), fall back to a glob `.planning/phases/*{N}*` and pick the unique match.
 
 `/clear` then:
 
@@ -313,6 +316,7 @@ PHASE_HAS_UI=$(echo "$PHASE_SECTION" | grep -qi "UI hint.*yes" && echo "true" ||
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
 **Phase {N}: {Name}** — {Goal from ROADMAP.md}
+**Phase directory:** `${DIR_PATH}` — compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`. If the helper returns null (sentinel / unparseable), fall back to a glob `.planning/phases/*{N}*` and pick the unique match.
 
 `/clear` then:
 
@@ -421,6 +425,7 @@ NEXT_HAS_UI=$(echo "$NEXT_PHASE_SECTION" | grep -qi "UI hint.*yes" && echo "true
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
 **Phase {Z+1}: {Name}** — {Goal from ROADMAP.md}
+**Phase directory:** `${DIR_PATH}` — compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`. If the helper returns null (sentinel / unparseable), fall back to a glob `.planning/phases/*{Z+1}*` and pick the unique match.
 
 `/clear` then:
 
@@ -446,6 +451,7 @@ NEXT_HAS_UI=$(echo "$NEXT_PHASE_SECTION" | grep -qi "UI hint.*yes" && echo "true
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
 **Phase {Z+1}: {Name}** — {Goal from ROADMAP.md}
+**Phase directory:** `${DIR_PATH}` — compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`. If the helper returns null (sentinel / unparseable), fall back to a glob `.planning/phases/*{Z+1}*` and pick the unique match.
 
 `/clear` then:
 
