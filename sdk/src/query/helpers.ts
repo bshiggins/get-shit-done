@@ -311,7 +311,17 @@ export function getPhaseDirFromPhaseId(
   phaseName: string | null = null,
   projectCode: string = '',
 ): string | null {
-  const paddedNum = normalizePhaseName(String(phaseId));
+  // Hybrid D-06 dir form: pad top integer (via normalizePhaseName) AND pad
+  // each single-digit sub-decimal segment to 2 digits so the canonical dir
+  // name matches `02.01` for ROADMAP-sourced `2.1` input. ROADMAP itself
+  // keeps the unpadded form per D-06; padding is dir-only.
+  const topPadded = normalizePhaseName(String(phaseId));
+  // Pad single-digit decimal segments to 2 digits (`.1` → `.01`).
+  // Leave segments that are already 2+ digits alone (no widening past 2).
+  const paddedNum = topPadded.replace(
+    /\.(\d+)/g,
+    (_m, digits: string) => `.${digits.padStart(2, '0')}`,
+  );
   if (!phaseName) return paddedNum;
   const slug = generatePhaseSlug(phaseName);
   if (!slug) return null;
