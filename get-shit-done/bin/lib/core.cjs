@@ -37,6 +37,17 @@ const {
   normalizeLegacyKeys,
 } = require('./configuration.generated.cjs');
 
+// ─── Milestone Helpers (generated CJS mirror) ───────────────────────────────
+// Phase 2.01 (D-04, D-18): milestone-derivation helpers live in the SDK and
+// are exposed to CJS via the generated adapter. Adopting them here folds the
+// long-standing project_code-prefix bug in `isDirInMilestone` structurally —
+// callers consume the same canonical prefix-strip regex (`/^[A-Z]{1,6}-(?=\d)/i`)
+// that `normalizePhaseName` uses inside the adapter.
+const {
+  getMilestoneFromPhaseId,
+  isSentinelPhaseId,
+} = require('./helpers.generated.cjs');
+
 // ─── Path helpers ────────────────────────────────────────────────────────────
 
 /** Normalize a relative path to always use forward slashes (cross-platform). */
@@ -1742,10 +1753,15 @@ function getMilestonePhaseFilter(cwd, versionOverride) {
   );
 
   function isDirInMilestone(dirName) {
-    // Try numeric match first
-    const m = dirName.match(/^0*(\d+[A-Za-z]?(?:\.\d+)*)/);
+    // Strip optional project_code prefix (e.g., 'GSD-02.01-foo' → '02.01-foo').
+    // SAME regex `normalizePhaseName` uses in `sdk/src/query/helpers.ts:206` —
+    // ONE canonical prefix-strip pattern across the codebase (D-04, ADR-3524).
+    const stripped = dirName.replace(/^[A-Z]{1,6}-(?=\d)/i, '');
+    // Try numeric match first (against the stripped form)
+    const m = stripped.match(/^0*(\d+[A-Za-z]?(?:\.\d+)*)/);
     if (m && normalized.has(m[1].toLowerCase())) return true;
-    // Try custom ID match (e.g. PROJ-42-description → PROJ-42)
+    // Try custom ID match (e.g. PROJ-42-description → PROJ-42) — use ORIGINAL
+    // dirName so non-prefixed legacy custom IDs (`CK-…` style) still match.
     const customMatch = dirName.match(/^([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)/);
     if (customMatch && normalized.has(customMatch[1].toLowerCase())) return true;
     return false;
