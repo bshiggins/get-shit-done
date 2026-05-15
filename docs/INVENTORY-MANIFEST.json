@@ -279,6 +279,7 @@
       "gap-checker.cjs",
       "graphify.cjs",
       "gsd2-import.cjs",
+      "helpers.generated.cjs",
       "init-command-router.cjs",
       "init.cjs",
       "install-profiles.cjs",
