@@ -74,6 +74,21 @@ const dtgMatch = distSrc.match(/const DEPTH_TO_GRANULARITY = \{[^}]+\};/);
 if (!dtgMatch) throw new Error('DEPTH_TO_GRANULARITY not found in dist source');
 const dtgConst = dtgMatch[0];
 
+// ─── Read and inline the manifest JSON files ─────────────────────────────────
+// Inlined at gen-time so the generated CJS is self-contained — works inside
+// install dirs that don't ship sdk/ (per bin/install.js — installer skips sdk/
+// to keep the per-user install minimal). Previous behavior used relative requires
+// that broke when invoked through the install path.
+const configDefaultsPath = resolve(here, '..', 'shared', 'config-defaults.manifest.json');
+const schemaManifestPath = resolve(here, '..', 'shared', 'config-schema.manifest.json');
+if (!existsSync(configDefaultsPath)) throw new Error(`Missing manifest: ${configDefaultsPath}`);
+if (!existsSync(schemaManifestPath)) throw new Error(`Missing manifest: ${schemaManifestPath}`);
+const configDefaultsJson = readFileSync(configDefaultsPath, 'utf-8').trim();
+const schemaManifestJson = readFileSync(schemaManifestPath, 'utf-8').trim();
+// Validate they parse as JSON so we fail at gen-time, not at runtime in the install.
+JSON.parse(configDefaultsJson);
+JSON.parse(schemaManifestJson);
+
 // ─── Build CJS output ─────────────────────────────────────────────────────────
 
 /**
@@ -97,12 +112,13 @@ export function buildConfigurationCjs() {
     `const { readFileSync, writeFileSync, existsSync, readdirSync } = require('node:fs');`,
     `const { join } = require('node:path');`,
     ``,
-    `// ─── Manifest requires ───────────────────────────────────────────────────────`,
-    `// Resolved relative to this file: get-shit-done/bin/lib/ → sdk/shared/`,
-    `// This file lives at: get-shit-done/bin/lib/configuration.generated.cjs`,
-    `// sdk/shared lives at: sdk/shared/ (3 dirs up from bin/lib, then into sdk/shared)`,
-    `const CONFIG_DEFAULTS = require('../../../sdk/shared/config-defaults.manifest.json');`,
-    `const SCHEMA_MANIFEST = require('../../../sdk/shared/config-schema.manifest.json');`,
+    `// ─── Inlined manifests ───────────────────────────────────────────────────────`,
+    `// Inlined at gen-time from sdk/shared/*.manifest.json so this module is`,
+    `// self-contained — works inside install dirs that don't ship sdk/ (the`,
+    `// installer copies get-shit-done/ but skips sdk/ to keep the per-user`,
+    `// install minimal). Regenerate via: cd sdk && npm run gen:configuration`,
+    `const CONFIG_DEFAULTS = ${configDefaultsJson};`,
+    `const SCHEMA_MANIFEST = ${schemaManifestJson};`,
     `const VALID_CONFIG_KEYS = new Set(SCHEMA_MANIFEST.validKeys);`,
     `const RUNTIME_STATE_KEYS = new Set(SCHEMA_MANIFEST.runtimeStateKeys);`,
     `const DYNAMIC_KEY_PATTERNS = SCHEMA_MANIFEST.dynamicKeyPatterns.map((p) => {`,
