@@ -6,7 +6,22 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { loadConfig, normalizePhaseName, escapeRegex, findPhaseInternal, getMilestoneInfo, stripShippedMilestones, extractCurrentMilestone, output, error, checkAgentsInstalled, CONFIG_DEFAULTS, inspectWorktreeHealth } = require('./core.cjs');
-const { getMilestoneFromPhaseId } = require('./helpers.generated.cjs');
+const { getMilestoneFromPhaseId, getPhaseDirFromPhaseId } = require('./helpers.generated.cjs');
+
+/**
+ * Canonical phase ID for cross-set pairing in W006/W007 checks.
+ *
+ * Both ROADMAP-heading-extracted IDs (`'2.1'`) and disk-extracted IDs
+ * (`'02.01'`, `'02.1'`) must collapse to the SAME canonical form for the
+ * pairing logic to work correctly. Per β (Finding #1, 2026-05-18): every
+ * integer component pads to ≥2 digits. Delegates to `getPhaseDirFromPhaseId`
+ * which already implements this (called with phaseName=null returns just
+ * the padded phase ID).
+ */
+function canonicalPhaseId(phaseId) {
+  const canon = getPhaseDirFromPhaseId(String(phaseId));
+  return canon || String(phaseId);
+}
 const { execGit, platformReadSync: safeReadFile, platformWriteSync } = require('./shell-command-projection.cjs');
 const { planningDir } = require('./planning-workspace.cjs');
 const { extractFrontmatter, parseMustHavesBlock } = require('./frontmatter.cjs');
@@ -542,16 +557,18 @@ function cmdValidateConsistency(cwd, raw) {
   const diskPhases = collectDiskPhases(planBase);
 
   // Check: phases in ROADMAP but not on disk
+  // Use canonical β-padded form on both sides so dir `02.01` pairs with heading `2.1`.
+  const diskCanon = new Set([...diskPhases].map(canonicalPhaseId));
   for (const p of roadmapPhases) {
-    if (!diskPhases.has(p) && !diskPhases.has(normalizePhaseName(p))) {
+    if (!diskCanon.has(canonicalPhaseId(p))) {
       warnings.push(`Phase ${p} in ROADMAP.md but no directory on disk`);
     }
   }
 
   // Check: phases on disk but not in ROADMAP
+  const roadmapCanon = new Set([...roadmapPhases].map(canonicalPhaseId));
   for (const p of diskPhases) {
-    const unpadded = String(parseInt(p, 10));
-    if (!roadmapPhases.has(p) && !roadmapPhases.has(unpadded)) {
+    if (!roadmapCanon.has(canonicalPhaseId(p))) {
       warnings.push(`Phase ${p} exists on disk but not in ROADMAP.md`);
     }
   }
@@ -870,29 +887,30 @@ function cmdValidateHealth(cwd, options, raw) {
     // Build a set of phases explicitly marked not-yet-started in the ROADMAP
     // summary list (- [ ] **Phase N:**). These phases are intentionally absent
     // from disk -- W006 must not fire for them (#2009).
-    const notStartedPhases = new Set();
+    const notStartedPhasesCanon = new Set();
     const uncheckedPattern = /-\s*\[\s\]\s*\*{0,2}Phase\s+(\d+[A-Z]?(?:\.\d+)*)[:\s*]/gi;
     let um;
     while ((um = uncheckedPattern.exec(roadmapContent)) !== null) {
-      notStartedPhases.add(um[1]);
-      // Also add zero-padded variant so 1 and 01 both match
-      notStartedPhases.add(String(parseInt(um[1], 10)).padStart(2, '0'));
+      notStartedPhasesCanon.add(canonicalPhaseId(um[1]));
     }
+
+    // Use β-padded canonical form on both sides so dir `02.01` pairs with heading `2.1`.
+    const diskCanon2 = new Set([...diskPhases].map(canonicalPhaseId));
+    const roadmapCanon2 = new Set([...roadmapPhases].map(canonicalPhaseId));
 
     // Phases in ROADMAP but not on disk
     for (const p of roadmapPhases) {
-      const padded = String(parseInt(p, 10)).padStart(2, '0');
-      if (!diskPhases.has(p) && !diskPhases.has(padded)) {
+      const canon = canonicalPhaseId(p);
+      if (!diskCanon2.has(canon)) {
         // Skip phases explicitly flagged as not-yet-started in the summary list
-        if (notStartedPhases.has(p) || notStartedPhases.has(padded)) continue;
+        if (notStartedPhasesCanon.has(canon)) continue;
         addIssue('warning', 'W006', `Phase ${p} in ROADMAP.md but no directory on disk`, 'Create phase directory or remove from roadmap');
       }
     }
 
     // Phases on disk but not in ROADMAP
     for (const p of diskPhases) {
-      const unpadded = String(parseInt(p, 10));
-      if (!roadmapPhases.has(p) && !roadmapPhases.has(unpadded)) {
+      if (!roadmapCanon2.has(canonicalPhaseId(p))) {
         addIssue('warning', 'W007', `Phase ${p} exists on disk but not in ROADMAP.md`, 'Add to roadmap or remove directory');
       }
     }
