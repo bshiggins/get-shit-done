@@ -262,21 +262,56 @@ export function isSentinelPhaseId(phaseId: string): boolean {
  *   - `'2.4.1'` → `'v2.0'` (deep decomposition; top integer wins)
  *   - `'GSD-2.01'` → `'v2.0'` (project_code prefix stripped)
  *
+ * **Active-milestone override** (Phase 2.01 Finding I, 2026-05-18): the
+ * `.0` minor in the derived form is a SIMPLIFICATION — projects using
+ * non-`.0` milestone markers (e.g. `'v2.1'` as a planned sub-cycle) are
+ * fully conformant with GSD's manual `milestone:` field convention. When
+ * `activeMilestone` is provided AND its major matches the phase ID's top
+ * integer, this helper returns `activeMilestone` verbatim so non-`.0`
+ * milestones flow through correctly. Otherwise it falls back to the
+ * derived `vM.0` form (full backwards compat — callers that don't pass
+ * the optional arg see unchanged behavior).
+ *
+ *   - `getMilestoneFromPhaseId('2.01', 'v2.1')`   → `'v2.1'`
+ *   - `getMilestoneFromPhaseId('2.01', 'v2.0.5')` → `'v2.0.5'`
+ *   - `getMilestoneFromPhaseId('3.01', 'v2.1')`   → `'v3.0'` (top-integer
+ *     mismatch falls back to derived)
+ *
  * Returns `null` for sentinel ranges per D-07 (`999.NN` backlog, `0.NN`
- * research spikes) and for empty / non-matching input.
+ * research spikes) and for empty / non-matching input — regardless of
+ * `activeMilestone`.
  *
  * Calls `normalizePhaseName` internally first (Pitfall 5 guard — callers
  * never need to pre-normalize).
  *
  * @param phaseId - Phase ID string in any accepted form
- * @returns `v{N}.0` for in-band phases, `null` for sentinel / empty input
+ * @param activeMilestone - Optional active milestone marker from STATE.md
+ *   (e.g. `'v2.1'`). When provided and its major matches the phase ID's
+ *   top integer, returned verbatim instead of derived `vM.0`.
+ * @returns `vM.minor` form when `activeMilestone` matches, `v{N}.0` for
+ *   in-band derived, `null` for sentinel / empty input
  */
-export function getMilestoneFromPhaseId(phaseId: string): string | null {
+export function getMilestoneFromPhaseId(
+  phaseId: string,
+  activeMilestone?: string,
+): string | null {
   const normalized = normalizePhaseName(String(phaseId));
   if (isSentinelPhaseId(normalized)) return null;
   const match = normalized.match(/^(\d+)/);
   if (!match) return null;
-  return `v${parseInt(match[1]!, 10)}.0`;
+  const topInt = parseInt(match[1]!, 10);
+  // Active-milestone override: when caller passes the active milestone marker
+  // (e.g. STATE.md's `milestone:` field) AND its major matches the phase's
+  // top integer, return it verbatim. Handles non-`.0` milestones like 'v2.1'
+  // that current convention permits in the manual field but the derived form
+  // can't express.
+  if (activeMilestone) {
+    const amMatch = String(activeMilestone).match(/^v(\d+)(?:\.\d+(?:\.\d+)?)?$/i);
+    if (amMatch && parseInt(amMatch[1]!, 10) === topInt) {
+      return activeMilestone;
+    }
+  }
+  return `v${topInt}.0`;
 }
 
 // ─── getPhaseDirFromPhaseId ─────────────────────────────────────────────────

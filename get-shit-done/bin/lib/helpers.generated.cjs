@@ -52,14 +52,21 @@ function isSentinelPhaseId(phaseId) {
     return SENTINEL_RANGES.has(parseInt(match[1], 10));
 }
 
-function getMilestoneFromPhaseId(phaseId) {
+function getMilestoneFromPhaseId(phaseId, activeMilestone) {
     const normalized = normalizePhaseName(String(phaseId));
     if (isSentinelPhaseId(normalized))
         return null;
     const match = normalized.match(/^(\d+)/);
     if (!match)
         return null;
-    return `v${parseInt(match[1], 10)}.0`;
+    const topInt = parseInt(match[1], 10);
+    if (activeMilestone) {
+        const amMatch = String(activeMilestone).match(/^v(\d+)(?:\.\d+(?:\.\d+)?)?$/i);
+        if (amMatch && parseInt(amMatch[1], 10) === topInt) {
+            return activeMilestone;
+        }
+    }
+    return `v${topInt}.0`;
 }
 
 function getPhaseDirFromPhaseId(phaseId, phaseName = null, projectCode = '') {

@@ -508,9 +508,16 @@ function collectDiskPhases(planBase) {
  */
 function checkMilestonePrefixMismatch(roadmapContent, warnings) {
   const lines = roadmapContent.split('\n');
-  // Section-heading regex: `## [bracket-token] vN.M — Title` or `## vN.M …`.
+  // Section-heading regex: STRICTLY H2 `## [bracket-token] vN.M …` or `## vN.M …`
+  // with the version immediately after the optional bracket token. This avoids
+  // false-positive matches on:
+  //   - H1 titles like `# Roadmap: CCC — v2.0 Active` (version mid-line, not section)
+  //   - H3 summary headings like `### v1.0 Complete — Archived` (sub-section, not scope)
+  //   - prose-style headings like `## Requirements (v2.0 scope)` (version in parens, not lead)
+  // Captures 1-2 decimal components, so vN.M and vN.M.P both work (matches the
+  // free-form `milestone:` field convention — e.g. v2.0, v2.1, v2.0.5).
   // Bounded character class for bracket token (T-2.01-05-01 mitigation).
-  const sectionRe = /^#{1,3}\s+(?:\[[^\]]+\]\s*)?[^\n]*?(v\d+\.\d+)/;
+  const sectionRe = /^##\s+(?:\[[^\]]+\]\s*)?(v\d+(?:\.\d+){1,2})(?:\s|$|[-—])/;
   // Phase-heading regex matches W001-W020 pattern at line 485 plus the
   // bracket-token tolerance landed in Plan 02 (D-03).
   const phaseRe = /^#{2,4}\s*(?:\[[^\]]+\]\s*)?Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:/i;
@@ -528,7 +535,11 @@ function checkMilestonePrefixMismatch(roadmapContent, warnings) {
     if (!phaseMatch) continue;
     if (!currentSectionMilestone) continue; // free-form roadmap — skip silently
     const phaseId = phaseMatch[1];
-    const expected = getMilestoneFromPhaseId(phaseId);
+    // Finding I (2026-05-18): pass the section milestone as `activeMilestone`
+    // so non-`.0` milestone markers (e.g. `v2.1` as a planned sub-cycle)
+    // validate correctly when the phase's top integer matches the section's
+    // major. Resolves the helper's hardcoded `.0` simplification.
+    const expected = getMilestoneFromPhaseId(phaseId, currentSectionMilestone);
     if (expected === null) continue; // sentinel range — skip silently
     if (expected !== currentSectionMilestone) {
       warnings.push(
