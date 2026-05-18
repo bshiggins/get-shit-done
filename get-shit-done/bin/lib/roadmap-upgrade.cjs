@@ -111,6 +111,147 @@ function parsePhaseDirName(dirName) {
   return { projectCode: m[1] || '', phaseId: m[2], slug: m[3] };
 }
 
+// β padding (Phase 2.01 Finding #1, 2026-05-18): every integer component
+// of a phase ID pads to ≥2 digits. Idempotent — already-padded segments
+// pass through unchanged. Preserves 3+ digit sentinels like '999'.
+//   padPhaseId('2.1')   -> '02.01'
+//   padPhaseId('2.4.1') -> '02.04.01'
+//   padPhaseId('999.1') -> '999.01'
+//   padPhaseId('02.01') -> '02.01' (idempotent)
+function padPhaseId(phaseId) {
+  return phaseId.split('.').map(p => p.length < 2 ? '0' + p : p).join('.');
+}
+
+// Detect dirs whose phase ID has decimal segments needing padding (β rule).
+// Returns array of { from, to, oldPhaseId, newPhaseId, parsed }.
+// Skips dirs with bare-integer phase IDs (those are handled by the legacy
+// ROADMAP-driven path elsewhere in computeMigrationPlan).
+function detectPaddingDrift(dirs) {
+  const renames = [];
+  for (const dirName of dirs) {
+    const parsed = parsePhaseDirName(dirName);
+    if (!parsed) continue;
+    if (!parsed.phaseId.includes('.')) continue; // bare integer — legacy path
+    // D-07 sentinel ranges (999.NN, 0.NN) intentionally skipped for now —
+    // preserves existing test behavior. Open question (CAREKIT-DOGFOOD-
+    // FINDINGS.md Finding #1.5): should β padding apply to sentinels too
+    // for sortability (CK-999.1, CK-999.10, CK-999.2 currently sort wrong)?
+    // Brandon's call — leaving sentinels as manual until decided.
+    if (isSentinelPhaseId(parsed.phaseId)) continue;
+    const newPhaseId = padPhaseId(parsed.phaseId);
+    if (newPhaseId === parsed.phaseId) continue; // already canonical
+    const prefix = parsed.projectCode ? `${parsed.projectCode}-` : '';
+    const newDirName = `${prefix}${newPhaseId}-${parsed.slug}`;
+    renames.push({ from: dirName, to: newDirName, oldPhaseId: parsed.phaseId, newPhaseId, parsed });
+  }
+  return renames;
+}
+
+// Compute internal file renames for a padded dir rename: files inside the
+// phase dir whose prefix matches the old phase ID get prefix-rewritten to
+// the new (padded) form. Returns array of { phaseDir, from, to } where
+// `from` and `to` are basenames relative to phaseDir.
+//   In:  CK-02.1-foo/2.1-01-PLAN.md (old phase ID '2.1', new '02.01')
+//   Out: CK-02.1-foo/02.01-01-PLAN.md (then dir renames to CK-02.01-foo)
+function computeInternalFileRenames(phaseDirAbs, dirName, oldPhaseId, newPhaseId, projectCode) {
+  const renames = [];
+  let entries;
+  try { entries = fs.readdirSync(phaseDirAbs); } catch { return renames; }
+  for (const fname of entries) {
+    let full;
+    try { full = fs.statSync(path.join(phaseDirAbs, fname)); } catch { continue; }
+    if (!full.isFile()) continue;
+    // Candidate legacy prefixes a file might have:
+    //   - "2.1-"           (unpadded phase ID, common Carekit form)
+    //   - "02.1-"          (partially padded — top integer padded, sub-index not)
+    //   - "CK-2.1-"        (rare; includes project code in filename)
+    //   - "CK-02.1-"       (rare)
+    const stripped = oldPhaseId.replace(/^0+/, '');
+    const candidates = new Set([
+      `${oldPhaseId}-`,
+      stripped + '-',
+      `${projectCode}-${oldPhaseId}-`,
+      `${projectCode}-${stripped}-`,
+    ].filter(c => c !== '-' && c !== '-' + '-'));
+    for (const legacy of candidates) {
+      if (fname.startsWith(legacy)) {
+        const newPrefix = legacy.startsWith(`${projectCode}-`)
+          ? `${projectCode}-${newPhaseId}-`
+          : `${newPhaseId}-`;
+        const newName = newPrefix + fname.slice(legacy.length);
+        if (newName !== fname) renames.push({ phaseDir: dirName, from: fname, to: newName });
+        break;
+      }
+    }
+  }
+  return renames;
+}
+
+// Walk `.planning/` for all .md files, excluding the archive path.
+// Archive at `.planning/milestones/*/phases/` is intentionally frozen
+// historical state — cross-ref sweep does NOT rewrite it.
+function walkPlanningMdFiles(planningRoot) {
+  const out = [];
+  const ARCHIVE_FRAGMENT = `${path.sep}milestones${path.sep}`;
+  function walk(dir) {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (e.isFile() && e.name.endsWith('.md') && !full.includes(ARCHIVE_FRAGMENT)) {
+        out.push(full);
+      }
+    }
+  }
+  walk(planningRoot);
+  return out;
+}
+
+// Compute cross-ref content rewrites across all .md files in .planning/
+// for a set of padded dir renames. Returns array of { file, newContent }
+// (full file content; apply step writes verbatim). File paths are relative
+// to .planning/.
+//
+// Strategy mirrors the manual cleanup script:
+//   - Full dir name replacement (most specific, no ambiguity)
+//   - Bare filename regex `<old_pid>-<digit|upper>` (catches ROADMAP entries
+//     like `- [x] 2.6-01-PLAN.md` and inline file references; skips lowercase
+//     to avoid rewriting branch names like `feat/2.6-ack-formtype-fix`)
+function computeCrossRefBulkRewrites(cwd, paddingRenames) {
+  if (paddingRenames.length === 0) return [];
+  const planningRoot = path.join(cwd, '.planning');
+  const literalSwaps = []; // {old, new} — full dir names
+  const bareRegexes = [];  // {regex, replacement} — bare filename refs
+
+  for (const r of paddingRenames) {
+    literalSwaps.push({ old: r.from, new: r.to });
+    const stripped = r.oldPhaseId.replace(/^0+/, '');
+    for (const variant of new Set([r.oldPhaseId, stripped].filter(Boolean))) {
+      const escaped = variant.replace(/\./g, '\\.');
+      bareRegexes.push({
+        regex: new RegExp(`(?<![\\d.])${escaped}-(?=[0-9A-Z])`, 'g'),
+        replacement: `${r.newPhaseId}-`,
+      });
+    }
+  }
+  // Sort longest-first to avoid prefix collisions
+  literalSwaps.sort((a, b) => b.old.length - a.old.length);
+  bareRegexes.sort((a, b) => b.regex.source.length - a.regex.source.length);
+
+  const rewrites = [];
+  for (const mdAbs of walkPlanningMdFiles(planningRoot)) {
+    let content = fs.readFileSync(mdAbs, 'utf8');
+    const original = content;
+    for (const s of literalSwaps) content = content.split(s.old).join(s.new);
+    for (const p of bareRegexes) content = content.replace(p.regex, p.replacement);
+    if (content !== original) {
+      rewrites.push({ file: path.relative(planningRoot, mdAbs), newContent: content });
+    }
+  }
+  return rewrites;
+}
+
 // ─── Dry-run plan computation ────────────────────────────────────────────
 
 function readRoadmap(cwd) {
@@ -133,6 +274,9 @@ function computeMigrationPlan(cwd) {
   const dirsToRename = [];
   const roadmapEdits = [];
   const crossRefRewrites = [];
+  const internalFileRenames = [];   // NEW (Phase 2.01 Finding #2): rename plan/summary/etc.
+                                    // files inside padded dirs to use canonical prefix.
+  const crossRefBulkRewrites = [];  // NEW: full-file content rewrites for padded dir cross-refs.
 
   // Collect rename plan from ROADMAP headings (source of truth per D-06).
   // The heading drives the new sub-index ".1" assignment; phase dirs are
@@ -194,7 +338,26 @@ function computeMigrationPlan(cwd) {
     }
   }
 
-  return { dirsToRename, roadmapEdits, crossRefRewrites };
+  // ─── NEW (Finding #2): β padding-drift detection ──────────────────────
+  // Catches already-decimal phase IDs that aren't fully padded (the carekit
+  // case: CK-02.1-foo → CK-02.01-foo). Operates orthogonally from the
+  // bare-integer ROADMAP-driven path above; both can produce dir renames.
+  const paddingRenames = detectPaddingDrift(dirs);
+  for (const r of paddingRenames) {
+    dirsToRename.push({ from: r.from, to: r.to });
+    // Internal file renames inside each padded dir
+    const phaseDirAbs = path.join(cwd, '.planning', 'phases', r.from);
+    const fileRenames = computeInternalFileRenames(
+      phaseDirAbs, r.from, r.oldPhaseId, r.newPhaseId, r.parsed.projectCode
+    );
+    for (const fr of fileRenames) internalFileRenames.push(fr);
+  }
+  // Cross-ref content rewrites for padded dir references (all .md files
+  // in .planning/, excluding archive).
+  const bulkRewrites = computeCrossRefBulkRewrites(cwd, paddingRenames);
+  for (const r of bulkRewrites) crossRefBulkRewrites.push(r);
+
+  return { dirsToRename, roadmapEdits, crossRefRewrites, internalFileRenames, crossRefBulkRewrites };
 }
 
 // ─── Apply phase: mutation primitives ────────────────────────────────────
@@ -289,22 +452,59 @@ function applyMigration(cwd, plan) {
   }
 
   const phasesDir = path.join(cwd, '.planning', 'phases');
+
+  // CRITICAL ORDER (Finding #2 mirror of manual cleanup script):
+  // 1. Bulk cross-ref content rewrites FIRST — paths are still old, files
+  //    still exist at original paths. Writes new content to the OLD paths.
+  // 2. Internal file renames — `git mv` moves the (now-rewritten) files to
+  //    their new names, still under the OLD dir paths.
+  // 3. Dir renames last — `git mv` moves the parent dir; everything inside
+  //    (rewritten files at their new names) moves with it.
+  // 4. Legacy ROADMAP heading edits + per-file cross-ref edits (existing logic).
+  // 5. Config flag write.
+  // 6. git add -A to stage everything for sentinel-based rollback.
+  //
+  // PREVIOUS ORDER (had bug): internal-renames → bulk-rewrites → dir-renames.
+  // Bulk rewrites at step 2 wrote to old paths that no longer existed (step 1
+  // had renamed them), causing fs.writeFileSync to CREATE new files at the
+  // old paths with rewritten content, while the renamed files retained the
+  // ORIGINAL content. Result: every file existed in two versions.
+
+  // 1. Bulk cross-ref content rewrites (full-file replacement). Paths in
+  //    plan.crossRefBulkRewrites were computed against the OLD layout and
+  //    are still valid at this point because no renames have happened yet.
+  if (plan.crossRefBulkRewrites && plan.crossRefBulkRewrites.length > 0) {
+    for (const r of plan.crossRefBulkRewrites) {
+      const abs = path.join(cwd, '.planning', r.file);
+      fs.writeFileSync(abs, r.newContent);
+    }
+  }
+
+  // 2. Internal file renames (under OLD dir paths, after content rewrites).
+  if (plan.internalFileRenames && plan.internalFileRenames.length > 0) {
+    for (const f of plan.internalFileRenames) {
+      const src = path.join(phasesDir, f.phaseDir, f.from);
+      const dst = path.join(phasesDir, f.phaseDir, f.to);
+      execFileSync('git', ['mv', src, dst], { cwd, encoding: 'utf8' });
+    }
+  }
+
+  // 3. Dir renames (legacy + padding).
   for (const r of plan.dirsToRename) {
     const src = path.join(phasesDir, r.from);
     const dst = path.join(phasesDir, r.to);
-    // .planning/ is gitignored in some projects (HQ-side) but is tracked in
-    // the fixture-temp projects used by the migration tool. `git mv` will
-    // fail loudly on a missing source — that's the rollback test's hook.
     execFileSync('git', ['mv', src, dst], { cwd, encoding: 'utf8' });
   }
 
+  // 4. Legacy ROADMAP heading edits + per-file cross-ref edits.
   writeRoadmapEdits(cwd, plan.roadmapEdits);
   writeCrossRefRewrites(cwd, plan.crossRefRewrites);
+
+  // 5. Config flag.
   writeConfigFlag(cwd, 'phase_id_convention', 'milestone-prefixed');
 
-  // Stage all mutations so a subsequent `git reset --hard <sentinel>` reverts
-  // them cleanly. (Edits to tracked files revert via reset regardless of
-  // staging; renames need an `add -A` to be visible in the index.)
+  // 6. Stage all mutations so a subsequent `git reset --hard <sentinel>`
+  //    reverts them cleanly.
   execFileSync('git', ['add', '-A'], { cwd, encoding: 'utf8' });
 }
 
@@ -325,19 +525,29 @@ function cmdRoadmapUpgrade(cwd, args, raw) {
     }, raw);
   }
 
-  // D-11 idempotence guard — see readPhaseIdConventionFromDisk note above
-  // for why we bypass loadConfig here.
+  // Compute plan first (read-only, safe). The D-11 idempotence guard moves
+  // to AFTER plan computation so already-flagged projects with NEW drift
+  // (Finding #2 — e.g. padding drift introduced after initial migration)
+  // still get migrated. Old behavior would short-circuit on the flag and
+  // ignore real drift.
+  const plan = computeMigrationPlan(cwd);
+  const planIsEmpty =
+    plan.dirsToRename.length === 0 &&
+    plan.roadmapEdits.length === 0 &&
+    plan.crossRefRewrites.length === 0 &&
+    (plan.internalFileRenames || []).length === 0 &&
+    (plan.crossRefBulkRewrites || []).length === 0;
+
+  // D-11 idempotence guard: only short-circuit when convention is already
+  // set AND there's nothing left to migrate.
   const currentConvention = readPhaseIdConventionFromDisk(cwd);
-  if (currentConvention === 'milestone-prefixed') {
+  if (currentConvention === 'milestone-prefixed' && planIsEmpty) {
     return output({
       success: true,
       alreadyMigrated: true,
       message: 'project already migrated to milestone-prefixed convention',
     }, raw);
   }
-
-  // Compute plan (read-only, safe at all phases)
-  const plan = computeMigrationPlan(cwd);
 
   if (dryRun) {
     return output({
@@ -364,8 +574,10 @@ function cmdRoadmapUpgrade(cwd, args, raw) {
       success: true,
       convention: 'milestone-prefixed',
       dirsRenamed: plan.dirsToRename.length,
+      internalFilesRenamed: (plan.internalFileRenames || []).length,
       roadmapEdits: plan.roadmapEdits.length,
       crossRefRewrites: plan.crossRefRewrites.length,
+      crossRefBulkRewrites: (plan.crossRefBulkRewrites || []).length,
       sentinel: sentinelSha,
     }, raw);
   } catch (err) {
@@ -390,4 +602,9 @@ module.exports = {
   checkDirtyTree,
   createSentinel,
   rollback,
+  // Phase 2.01 Finding #2 additions:
+  padPhaseId,
+  detectPaddingDrift,
+  computeInternalFileRenames,
+  computeCrossRefBulkRewrites,
 };
