@@ -9517,6 +9517,50 @@ function install(isGlobal, runtime = 'claude', options = {}) {
 }
 
 /**
+ * Detect a milestone-prefixed-phase-ID upgrade — fires when the user is
+ * upgrading from a pre-1.50.0 install (where the convention + migration
+ * tool did not exist). Reads `gsd-local-patches/backup-meta.json`,
+ * written by `saveLocalPatches` BEFORE the new manifest overwrites the
+ * prior one — the only reliable "prior version" signal at finishInstall
+ * time. Returns the prior version string when the notice should fire;
+ * returns null on fresh install OR when the prior version is already
+ * >= 1.50.0. Major/minor compare on parseInt — no semver dep needed.
+ */
+function shouldPrintMilestonePrefixedNotice(configDir) {
+  if (!configDir) return null;
+  const metaPath = path.join(configDir, PATCHES_DIR_NAME, 'backup-meta.json');
+  if (!fs.existsSync(metaPath)) return null; // fresh install, no prior state
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')); } catch { return null; }
+  const fromVersion = meta && meta.from_version;
+  if (typeof fromVersion !== 'string') return null;
+  const m = fromVersion.match(/^(\d+)\.(\d+)/);
+  if (!m) return null;
+  const major = parseInt(m[1], 10);
+  const minor = parseInt(m[2], 10);
+  // pre-1.50.0 — the migration tool ships in 1.50.x
+  if (major < 1) return fromVersion;
+  if (major === 1 && minor < 50) return fromVersion;
+  return null;
+}
+
+/**
+ * Print the one-time milestone-prefixed phase ID + migration-tool
+ * discovery notice. Caller is responsible for the upgrade-detection
+ * gate (see `shouldPrintMilestonePrefixedNotice`). Plain stdout — no
+ * styling required per Plan 09 Task 09-03-discovery.
+ */
+function printMilestonePrefixedNotice(fromVersion) {
+  console.log(`
+  New in 1.50.x: milestone-prefixed phase ID convention + migration tool.
+    - Convention: Phase IDs like \`Phase 1.01\`, \`Phase 2.6\` (integer = milestone version)
+    - Migration tool: \`gsd-tools roadmap upgrade --convention milestone-prefixed\`
+    - Dry-run by default; opt-in per project (no auto-migration).
+    - \`/gsd-health\` will surface W021 warnings where existing roadmaps need migration.
+    Learn more: CHANGELOG.md → 1.50.0 (upgrading from v${fromVersion})`);
+}
+
+/**
  * Apply statusline config, then print completion message
  */
 function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallStatusline, runtime = 'claude', isGlobal = true, configDir = null, bannerOpts = {}) {
@@ -9656,12 +9700,15 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
   // Restart is required for CC to pick up newly-installed skills, and the
   // slash-menu surface depends on CC version — so the instruction needs to
   // cover both invocation paths to avoid #2957-style "no commands appear".
+  const milestonePrefixedFrom = shouldPrintMilestonePrefixedNotice(configDir);
+
   if (runtime === 'claude' && isGlobal) {
     console.log(`
   ${green}Done!${reset} Restart ${program}, then in any directory either type ${cyan}${command}${reset} or ask Claude to run the ${cyan}gsd-new-project${reset} skill.
 
   ${cyan}Join the community:${reset} https://discord.gg/mYgfVNfA2r
 `);
+    if (milestonePrefixedFrom) printMilestonePrefixedNotice(milestonePrefixedFrom);
     return;
   }
 
@@ -9670,6 +9717,7 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
 
   ${cyan}Join the community:${reset} https://discord.gg/mYgfVNfA2r
 `);
+  if (milestonePrefixedFrom) printMilestonePrefixedNotice(milestonePrefixedFrom);
 }
 
 /**

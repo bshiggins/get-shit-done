@@ -506,7 +506,10 @@ function checkMilestonePrefixMismatch(roadmapContent, warnings) {
     const expected = getMilestoneFromPhaseId(phaseId);
     if (expected === null) continue; // sentinel range — skip silently
     if (expected !== currentSectionMilestone) {
-      warnings.push(`[W021] Phase ${phaseId}: integer prefix implies ${expected} but is listed under ${currentSectionMilestone} section`);
+      warnings.push(
+        `[W021] Phase ${phaseId}: integer prefix implies ${expected} but is listed under ${currentSectionMilestone} section ` +
+          '— run `gsd-tools roadmap upgrade --convention milestone-prefixed` to migrate (dry-run by default).'
+      );
     }
   }
 }

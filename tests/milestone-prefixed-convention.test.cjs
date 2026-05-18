@@ -91,6 +91,17 @@ describe('W021: Milestone prefix mismatch', () => {
     assert.ok(w021.includes('1.01'), `W021 should reference phase 1.01: ${w021}`);
     assert.ok(w021.includes('v2.0'), `W021 should reference section v2.0: ${w021}`);
     assert.ok(w021.includes('v1.0'), `W021 should reference derived v1.0: ${w021}`);
+    // GSD-02.01-09-03-discovery: W021 must include the next-step pointer
+    // to the migration tool so users hitting the warning in /gsd-health
+    // discover the upgrade command inline (no `--help` grep required).
+    assert.ok(
+      w021.includes('roadmap upgrade'),
+      `W021 should include 'roadmap upgrade' next-step pointer: ${w021}`
+    );
+    assert.ok(
+      w021.includes('--convention milestone-prefixed'),
+      `W021 should include '--convention milestone-prefixed' flag: ${w021}`
+    );
   });
 
   test('sentinel range (Phase 999.1 inside v2.0 section) -> no W021', () => {
