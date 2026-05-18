@@ -28,6 +28,7 @@ animation/
 reports/
 RAILROAD_ARCHITECTURE.md
 .planning/
+.planning/migration-test/
 analysis/
 docs/GSD-MASTER-ARCHITECTURE.md
 docs/GSD-RUST-IMPLEMENTATION-GUIDE.md
