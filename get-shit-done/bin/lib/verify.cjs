@@ -432,21 +432,31 @@ function getActiveMilestoneArchiveDir(planBase) {
   const archiveDirs = listMilestoneArchiveDirs(planBase);
   if (archiveDirs.length === 0) return null;
 
-  // Prefer STATE.md milestone when it maps to an on-disk archive dir.
+  // STATE.md is authoritative for the active milestone. When it parses cleanly:
+  //   - if it maps to an archive dir, use that (long-running milestone in archive layout)
+  //   - if it does NOT map to an archive dir, return null (active milestone has no
+  //     archive yet — don't fall back to a PREVIOUS milestone's archive, which
+  //     would pull stale archived phases into the active validation walk)
+  // The highest-archive fallback below applies only when STATE.md is absent/unparseable.
+  let stateMilestone = null;
   try {
     const statePath = path.join(planBase, 'STATE.md');
     if (fs.existsSync(statePath)) {
       const state = fs.readFileSync(statePath, 'utf-8');
       const m = state.match(/^\s*(?:\*\*)?milestone(?:\*\*)?:\s*([^\s\r\n#]+).*$/mi);
       if (m && m[1]) {
-        const milestone = m[1].trim();
-        const candidate = path.join(planBase, 'milestones', `${milestone}-phases`);
-        if (archiveDirs.includes(candidate)) return candidate;
+        stateMilestone = m[1].trim();
       }
     }
   } catch { /* intentionally empty */ }
 
-  // Fallback when STATE.md is absent/stale: highest (most recent) archive by version-ish name.
+  if (stateMilestone) {
+    const candidate = path.join(planBase, 'milestones', `${stateMilestone}-phases`);
+    return archiveDirs.includes(candidate) ? candidate : null;
+  }
+
+  // Fallback when STATE.md is absent/unparseable: highest (most recent) archive
+  // by version-ish name. Heuristic for projects without explicit milestone tracking.
   return archiveDirs[archiveDirs.length - 1];
 }
 
