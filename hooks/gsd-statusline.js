@@ -238,17 +238,59 @@ function renderProgressBar(percent) {
  *
  * Progress bar is opt-in: appended to the milestone segment only when
  * progress.percent is present in frontmatter; absent → empty string.
+ *
+ * Convention rendering (D-19, D-26a, Plan 16): when helpers are available,
+ *   - Milestone segment gets a ` ⚠` glyph when phase-id-derived milestone ≠ declared milestone
+ *   - Phase segment renders as `[{PROJECT_CODE}] {MM-NN}` via getPhaseDisplayLabel
+ * Both are guarded by a try/catch require — on older installs without the helpers, output
+ * degrades silently to the pre-convention rendering (T-2.01-16-01 mitigation).
+ *
+ * s.projectCode (optional) — project_code from .planning/config.json, threaded in
+ * by runStatusline/renderStatusline via readGsdConfig.
  */
 function formatGsdState(s) {
   const parts = [];
 
-  // Milestone segment: version + name + (opt-in) progress bar
+  // D-19 / D-26a: try to load the convention helpers (getMilestoneFromPhaseId,
+  // getPhaseDisplayLabel) from the generated adapter. Wrapped in try/catch so
+  // older GSD installs (without the helpers) degrade silently — renders pre-convention
+  // output unchanged. This is T-2.01-16-01's mitigation.
+  let getMilestoneFromPhaseId = null;
+  let getPhaseDisplayLabel = null;
+  try {
+    const helpers = require('../get-shit-done/bin/lib/helpers.generated.cjs');
+    getMilestoneFromPhaseId = helpers.getMilestoneFromPhaseId;
+    getPhaseDisplayLabel = helpers.getPhaseDisplayLabel;
+  } catch (e) {
+    // Graceful degradation — helpers adapter absent on older installs; renders pre-convention output
+  }
+
+  // Phase id to use for convention rendering: prefer activePhase (in-flight orchestrator) over phaseNum.
+  const phaseId = s.activePhase || s.phaseNum || null;
+
+  // Milestone segment: version + name + (opt-in) progress bar + (D-19) mismatch glyph
   if (s.milestone || s.milestoneName) {
     const ver = s.milestone || '';
     const name = (s.milestoneName && s.milestoneName !== 'milestone') ? s.milestoneName : '';
     const bar = renderProgressBar(s.percent);
+
+    // D-19: mismatch glyph — append ` ⚠` when derived milestone ≠ declared milestone (both non-null).
+    // Only check when phaseId is a D-20 convention ID: starts with an integer milestone prefix
+    // followed by a HYPHEN (e.g. '2-01', '2-04.03'). This anchors on the D-20 separator rule —
+    // older dot-decimal IDs like '4.5' are not convention IDs and are excluded to avoid
+    // false-positive mismatches in pre-convention projects.
+    let mismatchGlyph = '';
+    if (getMilestoneFromPhaseId && phaseId && s.milestone && /^\d+-/.test(String(phaseId))) {
+      try {
+        const derived = getMilestoneFromPhaseId(phaseId);
+        if (derived !== null && derived !== s.milestone) {
+          mismatchGlyph = ' ⚠';
+        }
+      } catch (e) { /* defensive — never break the statusline */ }
+    }
+
     const pieces = [ver, name, bar].filter(Boolean);
-    if (pieces.length > 0) parts.push(pieces.join(' '));
+    if (pieces.length > 0) parts.push(pieces.join(' ') + mismatchGlyph);
   }
 
   // Phase-lifecycle scenes (issue #2833) — first match wins; falls through to
@@ -260,7 +302,20 @@ function formatGsdState(s) {
     // stage = whichever lifecycle status was written by the orchestrator
     //   (discussing / planning / executing / verifying)
     const stage = s.status || '';
-    parts.push(stage ? `Phase ${s.activePhase} ${stage}` : `Phase ${s.activePhase}`);
+    // D-26a: convention token `[{PROJECT_CODE}] {MM-NN}` via getPhaseDisplayLabel.
+    // Only apply when activePhase is a D-20 hyphen-convention ID (^\d+-) and projectCode is set.
+    // Falls back to pre-convention `Phase ${s.activePhase}` when helper absent, projectCode missing,
+    // or phase ID is in a pre-convention dot-decimal form (e.g. '4.5' from older projects).
+    let phaseLabel;
+    if (getPhaseDisplayLabel && s.projectCode && /^\d+-/.test(String(s.activePhase))) {
+      try {
+        phaseLabel = getPhaseDisplayLabel(s.activePhase, s.projectCode);
+      } catch (e) {
+        phaseLabel = null;
+      }
+    }
+    const phaseToken = phaseLabel || `Phase ${s.activePhase}`;
+    parts.push(stage ? `${phaseToken} ${stage}` : phaseToken);
   } else if (s.nextAction && phasesStr) {
     // Scene 2: idle + a recommended next command is visible to the user.
     // Surfaces "what to run next" without the user opening STATE.md.
@@ -384,8 +439,40 @@ function runStatusline() {
       }
     }
 
-    // GSD state (milestone · status · phase) — shown when no todo task
-    const gsdStateStr = task ? '' : formatGsdState(readGsdState(dir) || {});
+    // Config: read once and reuse for all statusline config values + projectCode (D-26a).
+    // Failure here must never break the statusline — wrapped in try/catch.
+    let lastCmdSuffix = '';
+    let position = 'end';
+    let layout = '';
+    let projectCode = '';
+    try {
+      const cfg = readGsdConfig(dir);
+      if (getConfigValue(cfg, 'statusline.show_last_command') === true) {
+        const transcriptPath = data.transcript_path;
+        const lastCmd = readLastSlashCommand(transcriptPath);
+        if (lastCmd) {
+          lastCmdSuffix = ` │ \x1b[2mlast: /${lastCmd}\x1b[0m`;
+        }
+      }
+      const cfgPos = getConfigValue(cfg, 'statusline.context_position');
+      if (cfgPos != null) position = cfgPos;
+      const cfgLayout = getConfigValue(cfg, 'statusline.layout');
+      if (cfgLayout != null) layout = cfgLayout;
+      // D-26a: project_code from config.json for convention phase token rendering
+      const cfgProjectCode = getConfigValue(cfg, 'project_code');
+      if (cfgProjectCode) projectCode = cfgProjectCode;
+    } catch (e) {
+      // Never break the statusline on config/transcript errors
+    }
+
+    // GSD state (milestone · status · phase) — shown when no todo task.
+    // Inject projectCode into the state so formatGsdState can render the convention token (D-26a).
+    let gsdStateStr = '';
+    if (!task) {
+      const gsdState = readGsdState(dir) || {};
+      if (projectCode) gsdState.projectCode = projectCode;
+      gsdStateStr = formatGsdState(gsdState);
+    }
 
     // GSD update available?
     // Check shared cache first (#1421), fall back to runtime-specific cache for
@@ -417,29 +504,6 @@ function runStatusline() {
           }
         }
       } catch (e) {}
-    }
-
-    // Last-slash-command suffix and context_position config (#2538, #2937).
-    // Reads the active session transcript for the most recent <command-name> tag.
-    // Failure here must never break the statusline — wrap the entire lookup.
-    let lastCmdSuffix = '';
-    let position = 'end';
-    let layout = '';
-    try {
-      const cfg = readGsdConfig(dir);
-      if (getConfigValue(cfg, 'statusline.show_last_command') === true) {
-        const transcriptPath = data.transcript_path;
-        const lastCmd = readLastSlashCommand(transcriptPath);
-        if (lastCmd) {
-          lastCmdSuffix = ` │ \x1b[2mlast: /${lastCmd}\x1b[0m`;
-        }
-      }
-      const cfgPos = getConfigValue(cfg, 'statusline.context_position');
-      if (cfgPos != null) position = cfgPos;
-      const cfgLayout = getConfigValue(cfg, 'statusline.layout');
-      if (cfgLayout != null) layout = cfgLayout;
-    } catch (e) {
-      // Never break the statusline on config/transcript errors
     }
 
     // Output
@@ -482,8 +546,8 @@ function runStatusline() {
  * invalid values upfront; runtime fallback defends against stale/corrupt configs
  * without breaking the statusline.
  *
- * NOTE: the model segment is intentionally NOT modified here (no formatModelDisplay
- * patch for "(1M context)" / effort tier stripping — that stays HQ-local per D-26 patch 3).
+ * NOTE: the model segment is intentionally NOT modified here — the HQ-local patch
+ * that strips "(1M context)" and appends effort tier stays outside this repo per D-26 patch 3.
  */
 function composeStatusline({
   gsdUpdate = '',
@@ -543,6 +607,7 @@ function renderStatusline(data) {
   let lastCmdSuffix = '';
   let position = 'end';
   let layout = '';
+  let projectCode = '';
   try {
     const cfg = readGsdConfig(dir);
     if (getConfigValue(cfg, 'statusline.show_last_command') === true) {
@@ -555,9 +620,14 @@ function renderStatusline(data) {
     if (cfgPos != null) position = cfgPos;
     const cfgLayout = getConfigValue(cfg, 'statusline.layout');
     if (cfgLayout != null) layout = cfgLayout;
+    // D-26a: project_code from config.json for convention phase token rendering
+    const cfgProjectCode = getConfigValue(cfg, 'project_code');
+    if (cfgProjectCode) projectCode = cfgProjectCode;
   } catch (e) { /* swallow */ }
 
-  const gsdStateStr = formatGsdState(readGsdState(dir) || {});
+  const gsdState = readGsdState(dir) || {};
+  if (projectCode) gsdState.projectCode = projectCode;
+  const gsdStateStr = formatGsdState(gsdState);
   const middle = gsdStateStr ? `\x1b[2m${gsdStateStr}\x1b[0m` : null;
   return composeStatusline({ model, ctx: '', middle, dirname, lastCmdSuffix, position, layout });
 }
