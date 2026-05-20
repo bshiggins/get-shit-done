@@ -560,3 +560,102 @@ describe('detectConventionDrift', () => {
     assert.equal(status, '', 'git working tree must be clean after detectConventionDrift');
   });
 });
+
+// ─── Task 2 (GSD-02.01-14): pre-dispatch drift gate in gsd-tools.cjs ─────
+
+describe('pre-dispatch drift gate', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  test('[D-22] drifted repo: non-recovery command is blocked with recovery command in output', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: drift for gate test');
+
+    // `state json` is a normal read command — should be blocked on drift
+    const result = runGsdTools(['state', 'json'], tmpDir);
+    assert.equal(result.success, false, 'gate must block non-recovery command on drifted repo');
+
+    const combined = (result.output || '') + (result.error || '');
+    assert.ok(
+      combined.includes('gsd-tools roadmap upgrade --convention milestone-prefixed'),
+      `output must contain recovery command, got: ${combined}`
+    );
+  });
+
+  test('[D-22] drifted repo: recovery command (roadmap upgrade) is NOT blocked', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: drift for recovery exempt test');
+
+    // `roadmap upgrade` dry-run — must not be blocked
+    const result = runGsdTools(
+      ['roadmap', 'upgrade', '--convention', 'milestone-prefixed'],
+      tmpDir
+    );
+    assert.ok(result.success, `roadmap upgrade must not be blocked on drifted repo; got: ${result.error || result.output}`);
+    const out = (result.output || '').trim();
+    // Should be a valid JSON response from the migrator (dry-run)
+    let json;
+    try { json = JSON.parse(out.startsWith('@file:') ? fs.readFileSync(out.slice('@file:'.length), 'utf8') : out); }
+    catch { json = null; }
+    assert.ok(json && json.success === true, `expected success JSON from upgrade, got: ${out}`);
+  });
+
+  test('[D-22] drifted repo: recovery command (roadmap validate) is NOT blocked', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: drift for validate exempt test');
+
+    // `roadmap validate` — must not be blocked
+    const result = runGsdTools(['roadmap', 'validate'], tmpDir);
+    // validate may succeed or return warnings, but must not be blocked by the gate
+    // The key assertion: if it fails, it's not because of the drift gate
+    const combined = (result.output || '') + (result.error || '');
+    assert.ok(
+      !combined.includes('Phase ID naming drift detected'),
+      `roadmap validate must not be blocked by drift gate, got: ${combined}`
+    );
+  });
+
+  test('[D-22] canonical repo: no command is blocked', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
+    mkPhaseDir(tmpDir, 'GSD-02-01-foo');
+    gitCommit(tmpDir, 'fixture: canonical for gate passthrough test');
+
+    // `state json` in a canonical repo — must pass through
+    const result = runGsdTools(['state', 'json'], tmpDir);
+    const combined = (result.output || '') + (result.error || '');
+    assert.ok(
+      !combined.includes('Phase ID naming drift detected'),
+      `canonical repo must not trigger gate, got: ${combined}`
+    );
+  });
+
+  test('[D-22] drifted repo: blocked command leaves repo UNMODIFIED', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: drift repo for unmodified test');
+
+    const roadmapBefore = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+    const dirsBefore = fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).sort();
+
+    // Blocked command
+    runGsdTools(['state', 'json'], tmpDir);
+
+    const roadmapAfter = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+    const dirsAfter = fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).sort();
+    const { execSync } = require('child_process');
+    const status = execSync('git status --porcelain', { cwd: tmpDir, encoding: 'utf8' }).trim();
+
+    assert.equal(roadmapAfter, roadmapBefore, 'ROADMAP.md must be unmodified after blocked command');
+    assert.deepEqual(dirsAfter, dirsBefore, 'phase dirs must be unmodified after blocked command');
+    assert.equal(status, '', 'git working tree must be clean after blocked command');
+  });
+});
