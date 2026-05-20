@@ -1,11 +1,19 @@
 /**
- * GSD Tools Tests — Milestone helper API (Phase 2.01-01-01)
+ * GSD Tools Tests — Milestone helper API (Phase 2.01-01-01 + Plan 11)
  *
  * Covers the four new exports added to sdk/src/query/helpers.ts:
  *   - SENTINEL_RANGES (ReadonlySet<number>)
  *   - isSentinelPhaseId(phaseId)
  *   - getMilestoneFromPhaseId(phaseId)
  *   - getPhaseDirFromPhaseId(phaseId, phaseName?, projectCode?)
+ *   - extractPhaseToken(dirName)
+ *
+ * Plan 11 (D-20) adds one-hyphen-then-dots assertions:
+ *   - getPhaseDirFromPhaseId emits one-hyphen form (first sep is hyphen,
+ *     deeper seps are dots): '2-01', '02-04.03' NOT '02-04-03'
+ *   - extractPhaseToken accepts one-hyphen form: 'CK-02-04.03-slug' → '02-04.03'
+ *   - generatePhaseSlug defensive guard: slug whose first hyphen-segment is
+ *     pure-numeric gets a 'p-' prefix to avoid parser ambiguity
  *
  * Consumed via the generated CJS adapter at
  * get-shit-done/bin/lib/helpers.generated.cjs (created by Task 02.01-01-02
@@ -24,6 +32,7 @@ const {
   isSentinelPhaseId,
   getMilestoneFromPhaseId,
   getPhaseDirFromPhaseId,
+  extractPhaseToken,
 } = require('../get-shit-done/bin/lib/helpers.generated.cjs');
 
 // ─── SENTINEL_RANGES ────────────────────────────────────────────────────────
@@ -103,21 +112,64 @@ describe('getMilestoneFromPhaseId', () => {
 // ─── getPhaseDirFromPhaseId ─────────────────────────────────────────────────
 
 describe('getPhaseDirFromPhaseId', () => {
-  test('phaseId + phaseName + projectCode produces canonical dir', () => {
-    assert.equal(
-      getPhaseDirFromPhaseId('2.01', 'milestone-prefixed-phase-ids-migration', 'GSD'),
-      'GSD-02.01-milestone-prefixed-phase-ids-migration',
-    );
+  // ── Plan 11 (D-20): one-hyphen-then-dots canonical form ───────────────────
+
+  test('[D-20] phaseId + phaseName + projectCode produces one-hyphen dir', () => {
+    // 2-01 → one hyphen after milestone integer, padded
+    const result = getPhaseDirFromPhaseId('2-1', 'foo bar', 'GSD');
+    assert.equal(result, 'GSD-02-01-foo-bar');
   });
 
-  test('unpadded phaseId is normalized internally', () => {
-    assert.equal(
-      getPhaseDirFromPhaseId('2.1', 'foo bar', ''),
-      '02.01-foo-bar',
-    );
+  test('[D-20] unpadded dot input is tolerated (legacy backwards-compat)', () => {
+    // '2.1' legacy all-dot form → '02-01-foo-bar' (first sep becomes hyphen)
+    const result = getPhaseDirFromPhaseId('2.1', 'foo bar', '');
+    assert.equal(result, '02-01-foo-bar');
   });
+
+  test('[D-20] deep 3-level: 2.4.3 → 02-04.03 (ONLY first sep is hyphen, deeper are dots)', () => {
+    // This is the critical D-20 assertion: NOT 02-04-03
+    const result = getPhaseDirFromPhaseId('2.4.3', null);
+    assert.equal(result, '02-04.03');
+    // Also verify exactly ONE hyphen in the phase-token portion
+    const token = result; // no slug appended when phaseName is null
+    const hyphens = token.split('-').length - 1;
+    assert.equal(hyphens, 1, `expected exactly 1 hyphen in '${token}', got ${hyphens}`);
+  });
+
+  test('[D-20] deep 3-level with project code: 2.4.3 → GSD-02-04.03-slug', () => {
+    const result = getPhaseDirFromPhaseId('2.4.3', 'some slug', 'GSD');
+    assert.equal(result, 'GSD-02-04.03-some-slug');
+    // Phase token portion between project_code and slug has exactly ONE hyphen
+    const tokenPart = result.replace(/^GSD-/, '').replace(/-some-slug$/, '');
+    const tokenHyphens = tokenPart.split('-').length - 1;
+    assert.equal(tokenHyphens, 1, `expected exactly 1 hyphen in token '${tokenPart}', got ${tokenHyphens}`);
+  });
+
+  test('[D-20] 4-level input 2.4.3.7 → 02-04.03.07 (ONLY first sep hyphen)', () => {
+    const result = getPhaseDirFromPhaseId('2.4.3.7', null);
+    assert.equal(result, '02-04.03.07');
+  });
+
+  test('[D-20] getMilestoneFromPhaseId still works with new hyphen form input', () => {
+    // New hyphen-form IDs must still yield correct milestones
+    assert.equal(getMilestoneFromPhaseId('2-01'), 'v2.0');
+    assert.equal(getMilestoneFromPhaseId('02-04.03'), 'v2.0');
+    assert.equal(getMilestoneFromPhaseId('999-01'), null); // sentinel preserved
+  });
+
+  test('[D-20] extractPhaseToken strips project_code and returns one-hyphen token', () => {
+    // CK-02-04.03-attorney-flow → 02-04.03
+    assert.equal(extractPhaseToken('CK-02-04.03-attorney-flow'), '02-04.03');
+    // GSD-02-01-foo → 02-01
+    assert.equal(extractPhaseToken('GSD-02-01-foo'), '02-01');
+    // Plain token without project_code
+    assert.equal(extractPhaseToken('02-01-foo'), '02-01');
+  });
+
+  // ── Pre-D-20 existing tests preserved ────────────────────────────────────
 
   test('null phaseName returns padded phase ID alone (Assumption A2)', () => {
-    assert.equal(getPhaseDirFromPhaseId('2.01', null), '02.01');
+    // With D-20: '2.01' → '02-01' (one-hyphen canonical)
+    assert.equal(getPhaseDirFromPhaseId('2.01', null), '02-01');
   });
 });
