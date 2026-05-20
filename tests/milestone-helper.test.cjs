@@ -166,6 +166,28 @@ describe('getPhaseDirFromPhaseId', () => {
     assert.equal(extractPhaseToken('02-01-foo'), '02-01');
   });
 
+  // ── D-20 defensive slug guard ─────────────────────────────────────────────
+
+  test('[D-20] slug guard: digit-leading slug gets p- prefix (e.g. "404 page" → dir with p-prefix)', () => {
+    // getPhaseDirFromPhaseId calls generatePhaseSlug internally.
+    // '404 page' → slug '404-page' → first segment '404' is pure-numeric
+    // → guarded to 'p-404-page' so parser cannot mistake it for a phase sub-index.
+    const result = getPhaseDirFromPhaseId('2-01', '404 page', 'GSD');
+    // The slug part must start with a non-digit (defensive guard fired)
+    const slugPart = result.replace(/^GSD-02-01-/, '');
+    assert.ok(
+      !/^\d/.test(slugPart),
+      `Expected slug part '${slugPart}' NOT to start with a digit (defensive guard should have fired)`
+    );
+    assert.equal(result, 'GSD-02-01-p-404-page');
+  });
+
+  test('[D-20] slug guard: normal slug (not digit-leading) is unchanged', () => {
+    // 'attorney flow' → slug 'attorney-flow' → first segment 'attorney' is NOT numeric → no guard
+    const result = getPhaseDirFromPhaseId('2-01', 'attorney flow', 'GSD');
+    assert.equal(result, 'GSD-02-01-attorney-flow');
+  });
+
   // ── Pre-D-20 existing tests preserved ────────────────────────────────────
 
   test('null phaseName returns padded phase ID alone (Assumption A2)', () => {

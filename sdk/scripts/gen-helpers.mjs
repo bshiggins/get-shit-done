@@ -59,6 +59,7 @@ export async function buildHelpersCjs() {
     isSentinelPhaseId,
     getMilestoneFromPhaseId,
     getPhaseDirFromPhaseId,
+    extractPhaseToken,
     normalizePhaseName,
   } = await import(helpersUrl.href);
   const { generatePhaseSlug } = await import(policyUrl.href);
@@ -72,6 +73,7 @@ export async function buildHelpersCjs() {
   const isSentinelPhaseIdBody = isSentinelPhaseId.toString();
   const getMilestoneFromPhaseIdBody = getMilestoneFromPhaseId.toString();
   const getPhaseDirFromPhaseIdBody = getPhaseDirFromPhaseId.toString();
+  const extractPhaseTokenBody = extractPhaseToken.toString();
 
   const parts = [
     BANNER.trimEnd(),
@@ -88,7 +90,9 @@ export async function buildHelpersCjs() {
     '',
     getPhaseDirFromPhaseIdBody,
     '',
-    'module.exports = { SENTINEL_RANGES, isSentinelPhaseId, getMilestoneFromPhaseId, getPhaseDirFromPhaseId };',
+    extractPhaseTokenBody,
+    '',
+    'module.exports = { SENTINEL_RANGES, isSentinelPhaseId, getMilestoneFromPhaseId, getPhaseDirFromPhaseId, extractPhaseToken };',
     '',
   ];
 

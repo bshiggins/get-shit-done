@@ -37,11 +37,17 @@ function normalizePhaseName(phase) {
 }
 
 function generatePhaseSlug(text) {
-    return text
+    const slug = text
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
         .substring(0, 60);
+    // Defensive guard: if first hyphen-segment is all digits, prefix 'p-'
+    // to prevent a greedy parser from mistaking it for a phase sub-index.
+    if (slug && /^[0-9]+(?:-|$)/.test(slug)) {
+        return ('p-' + slug).substring(0, 60);
+    }
+    return slug;
 }
 
 function isSentinelPhaseId(phaseId) {
@@ -60,6 +66,11 @@ function getMilestoneFromPhaseId(phaseId, activeMilestone) {
     if (!match)
         return null;
     const topInt = parseInt(match[1], 10);
+    // Active-milestone override: when caller passes the active milestone marker
+    // (e.g. STATE.md's `milestone:` field) AND its major matches the phase's
+    // top integer, return it verbatim. Handles non-`.0` milestones like 'v2.1'
+    // that current convention permits in the manual field but the derived form
+    // can't express.
     if (activeMilestone) {
         const amMatch = String(activeMilestone).match(/^v(\d+)(?:\.\d+(?:\.\d+)?)?$/i);
         if (amMatch && parseInt(amMatch[1], 10) === topInt) {
@@ -70,14 +81,31 @@ function getMilestoneFromPhaseId(phaseId, activeMilestone) {
 }
 
 function getPhaseDirFromPhaseId(phaseId, phaseName = null, projectCode = '') {
-    // Hybrid D-06 dir form: pad top integer (via normalizePhaseName) AND pad
-    // each single-digit sub-decimal segment to 2 digits so the canonical dir
-    // name matches `02.01` for ROADMAP-sourced `2.1` input. ROADMAP itself
-    // keeps the unpadded form per D-06; padding is dir-only.
-    const topPadded = normalizePhaseName(String(phaseId));
-    // Pad single-digit decimal segments to 2 digits (`.1` → `.01`).
+    // Step 1: Normalize the input. normalizePhaseName strips project_code prefix,
+    // pads the leading integer, and returns all-dot form (e.g. `02.04.03`).
+    // The internal canonical deliberately stays all-dot so that ROADMAP-regex
+    // callers (D-21/Plan 13 phaseMarkdownRegexSource) are unaffected.
+    //
+    // BACKWARDS COMPAT: accept both legacy all-dot ('2.4.3') and new
+    // one-hyphen ('2-4.3') input — normalizePhaseName strips the project_code
+    // prefix but passes digits through; we pre-normalize the hyphen separator
+    // to a dot so normalizePhaseName sees a consistent form.
+    const normalized = String(phaseId).replace(/^([A-Z]{1,6}-)?(\d+)-(\d)/, (_m, code, mil, sub) => {
+        const pfx = code ?? '';
+        return `${pfx}${mil}.${sub}`;
+    });
+    const topPadded = normalizePhaseName(normalized);
+    // Step 2: Pad each single-digit sub-decimal segment to 2 digits (`.1` → `.01`).
     // Leave segments that are already 2+ digits alone (no widening past 2).
-    const paddedNum = topPadded.replace(/\.(\d+)/g, (_m, digits) => `.${digits.padStart(2, '0')}`);
+    // e.g. `02.4.3` → `02.04.03`
+    const allDotPadded = topPadded.replace(/\.(\d+)/g, (_m, digits) => `.${digits.padStart(2, '0')}`);
+    // Step 3: D-20 flip — replace ONLY the first dot (milestone↔sub-index
+    // boundary) with a hyphen. Deeper dots stay as-is.
+    //   `02.04.03` → `02-04.03`  (one hyphen, one remaining dot)
+    //   `02.01`    → `02-01`     (one hyphen, no remaining dots)
+    // This is the authoritative application of D-20: only getPhaseDirFromPhaseId
+    // flips the separator; normalizePhaseName stays dot-only (per D-21).
+    const paddedNum = allDotPadded.replace('.', '-');
     if (!phaseName)
         return paddedNum;
     const slug = generatePhaseSlug(phaseName);
@@ -87,4 +115,34 @@ function getPhaseDirFromPhaseId(phaseId, phaseName = null, projectCode = '') {
     return `${prefix}${paddedNum}-${slug}`;
 }
 
-module.exports = { SENTINEL_RANGES, isSentinelPhaseId, getMilestoneFromPhaseId, getPhaseDirFromPhaseId };
+function extractPhaseToken(dirName) {
+    // D-20: Try project-code-prefixed one-hyphen-then-dots token:
+    //   CK-02-04.03-slug → 02-04.03
+    // Pattern: [A-Z]{1,6} '-' MILESTONE '-' SUBINDEX ('.' DEEPER)*
+    // The token ends at the SECOND hyphen (which starts the slug), so we
+    // capture up to and NOT including that second hyphen run.
+    const codePrefixedOneHyphen = dirName.match(/^[A-Z]{1,6}-(\d+[A-Z]?-\d+(?:\.\d+)*)(?:-|$)/i);
+    if (codePrefixedOneHyphen)
+        return codePrefixedOneHyphen[1];
+    // D-20: Try plain one-hyphen-then-dots token (no project_code):
+    //   02-04.03-slug → 02-04.03
+    const plainOneHyphen = dirName.match(/^(\d+[A-Z]?-\d+(?:\.\d+)*)(?:-|$)/i);
+    if (plainOneHyphen)
+        return plainOneHyphen[1];
+    // BACKWARDS COMPAT: Try project-code-prefixed all-dot (legacy form):
+    //   CK-02.04.03-slug → CK-02.04.03  (keep project_code here for legacy parity)
+    const codePrefixed = dirName.match(/^([A-Z]{1,6}-\d+[A-Z]?(?:\.\d+)*)(?:-|$)/i);
+    if (codePrefixed)
+        return codePrefixed[1];
+    // BACKWARDS COMPAT: Try plain numeric all-dot: 01-name, 1009A-name, 999.6-name
+    const numeric = dirName.match(/^(\d+[A-Z]?(?:\.\d+)*)(?:-|$)/i);
+    if (numeric)
+        return numeric[1];
+    // Custom IDs: PROJ-42-name -> everything before the last segment that looks like a name
+    const custom = dirName.match(/^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)(?:-[a-z]|$)/i);
+    if (custom)
+        return custom[1];
+    return dirName;
+}
+
+module.exports = { SENTINEL_RANGES, isSentinelPhaseId, getMilestoneFromPhaseId, getPhaseDirFromPhaseId, extractPhaseToken };

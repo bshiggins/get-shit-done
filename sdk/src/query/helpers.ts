@@ -322,41 +322,72 @@ export function getMilestoneFromPhaseId(
  * Mirrors `computeExpectedPhaseDirName` in `init.ts:127` but is public for
  * downstream consumers (statusline, migration tool, handoff disclosure).
  *
- *   - `('2.01', 'milestone-prefixed-phase-ids-migration', 'GSD')`
- *       → `'GSD-02.01-milestone-prefixed-phase-ids-migration'`
- *   - `('2.1', 'foo bar', '')` → `'02.01-foo-bar'`
- *   - `('2.01', null)` → `'02.01'` (padded phase ID alone — Assumption A2;
- *     enables partial-match use cases like dir prefix scanning)
+ * **D-20 (Plan 11, 2026-05-20): One-hyphen-then-dots canonical form.**
+ * Only the FIRST separator (milestone↔phase boundary) is a hyphen; every
+ * deeper level keeps a dot. This is NOT a blanket s/\./-/; only the dot
+ * immediately after the milestone integer flips.
+ *
+ *   - `('2-1', 'foo bar', 'GSD')` → `'GSD-02-01-foo-bar'`
+ *   - `('2.1', 'foo bar', '')` → `'02-01-foo-bar'` (legacy dot input tolerated)
+ *   - `('2.4.3', null)` → `'02-04.03'` (first sep hyphen, deeper sep dot — NOT `02-04-03`)
+ *   - `('2.4.3.7', null)` → `'02-04.03.07'` (still only one hyphen in token)
+ *   - `('2.01', null)` → `'02-01'` (padded phase ID alone — Assumption A2)
  *   - Slug computation failure returns `null` (e.g. all non-alphanumeric
  *     phaseName collapsing to empty).
+ *
+ * **Internal canonical form:** `normalizePhaseName` continues to emit all-dot
+ * (e.g. `02.04.03`) — callers that need ROADMAP-form output (D-21/Plan 13)
+ * depend on this. The one-hyphen flip happens HERE, at the output layer, so
+ * getPhaseDirFromPhaseId is the single authoritative transformation point.
  *
  * **Security (STRIDE Tampering — Path Traversal):** This helper returns a
  * string; it does NOT construct filesystem paths. Callers that join the
  * result to a FS path MUST validate against `../` and path separators
  * before doing so (see `assertSafePhaseDirName` in `phase-lifecycle-policy.ts`).
  *
- * @param phaseId - Phase ID string in any accepted form (`'2.01'`, `'2.1'`, `'GSD-2.01'`)
+ * @param phaseId - Phase ID string in any accepted form (`'2-01'`, `'2.01'`, `'2.1'`, `'GSD-2.01'`)
  * @param phaseName - Optional human-readable phase name (kebab-cased internally)
  * @param projectCode - Optional project code prefix (e.g. `'GSD'`, `'CK'`)
- * @returns Canonical dir name, padded phase ID alone (if `phaseName` is null),
- *          or `null` if the slug cannot be derived from a non-null `phaseName`
+ * @returns Canonical dir name (one-hyphen-then-dots form), padded phase ID alone
+ *          (if `phaseName` is null), or `null` if slug cannot be derived from
+ *          a non-null `phaseName`
  */
 export function getPhaseDirFromPhaseId(
   phaseId: string,
   phaseName: string | null = null,
   projectCode: string = '',
 ): string | null {
-  // Hybrid D-06 dir form: pad top integer (via normalizePhaseName) AND pad
-  // each single-digit sub-decimal segment to 2 digits so the canonical dir
-  // name matches `02.01` for ROADMAP-sourced `2.1` input. ROADMAP itself
-  // keeps the unpadded form per D-06; padding is dir-only.
-  const topPadded = normalizePhaseName(String(phaseId));
-  // Pad single-digit decimal segments to 2 digits (`.1` → `.01`).
+  // Step 1: Normalize the input. normalizePhaseName strips project_code prefix,
+  // pads the leading integer, and returns all-dot form (e.g. `02.04.03`).
+  // The internal canonical deliberately stays all-dot so that ROADMAP-regex
+  // callers (D-21/Plan 13 phaseMarkdownRegexSource) are unaffected.
+  //
+  // BACKWARDS COMPAT: accept both legacy all-dot ('2.4.3') and new
+  // one-hyphen ('2-4.3') input — normalizePhaseName strips the project_code
+  // prefix but passes digits through; we pre-normalize the hyphen separator
+  // to a dot so normalizePhaseName sees a consistent form.
+  const normalized = String(phaseId).replace(/^([A-Z]{1,6}-)?(\d+)-(\d)/, (_m, code, mil, sub) => {
+    const pfx = code ?? '';
+    return `${pfx}${mil}.${sub}`;
+  });
+  const topPadded = normalizePhaseName(normalized);
+
+  // Step 2: Pad each single-digit sub-decimal segment to 2 digits (`.1` → `.01`).
   // Leave segments that are already 2+ digits alone (no widening past 2).
-  const paddedNum = topPadded.replace(
+  // e.g. `02.4.3` → `02.04.03`
+  const allDotPadded = topPadded.replace(
     /\.(\d+)/g,
     (_m, digits: string) => `.${digits.padStart(2, '0')}`,
   );
+
+  // Step 3: D-20 flip — replace ONLY the first dot (milestone↔sub-index
+  // boundary) with a hyphen. Deeper dots stay as-is.
+  //   `02.04.03` → `02-04.03`  (one hyphen, one remaining dot)
+  //   `02.01`    → `02-01`     (one hyphen, no remaining dots)
+  // This is the authoritative application of D-20: only getPhaseDirFromPhaseId
+  // flips the separator; normalizePhaseName stays dot-only (per D-21).
+  const paddedNum = allDotPadded.replace('.', '-');
+
   if (!phaseName) return paddedNum;
   const slug = generatePhaseSlug(phaseName);
   if (!slug) return null;
@@ -413,21 +444,63 @@ export function comparePhaseNum(a: string, b: string): number {
 /**
  * Extract the phase token from a directory name.
  *
- * Supports: '01-name', '1009A-name', '999.6-name', 'CK-01-name', 'PROJ-42-name'.
+ * **D-20 (Plan 11): one-hyphen-then-dots TOKEN shape.**
+ * The canonical token form is: `\d+[A-Z]?-\d+(?:\.\d+)*`
+ * (milestone integer, optional letter, ONE hyphen, sub-index, then optional
+ * deeper levels as dots). Example: `02-04.03`, `02-01`, `999-01`.
+ *
+ * Because the token contains exactly ONE hyphen, a second hyphen run in the
+ * dir name can only be the slug — this one-hyphen rule resolves the
+ * `…-02-01-404-page` slug-ambiguity by construction.
+ *
+ * **Backwards-tolerant:** also accepts the legacy all-dot form
+ * (`\d+[A-Z]?(?:\.\d+)*`) so carekit dirs still in dot-form continue
+ * to parse correctly until migrated.
+ *
+ * Supports:
+ *   - `'02-01-name'` → `'02-01'` (new one-hyphen form)
+ *   - `'02-04.03-name'` → `'02-04.03'` (one-hyphen + deeper dot)
+ *   - `'CK-02-04.03-slug'` → `'02-04.03'` (project_code stripped)
+ *   - `'01-name'` → `'01'` (legacy bare integer — still valid)
+ *   - `'999.6-name'` → `'999.6'` (legacy all-dot — backwards-compat)
+ *   - `'CK-01-name'` → `'CK-01'`? No — see below.
+ *
+ * IMPORTANT: For project-code-prefixed dirs the returned token does NOT
+ * include the project_code. `'CK-02-04.03-slug'` → `'02-04.03'`.
+ * This matches what callers (phaseTokenMatches, getMilestoneFromPhaseId)
+ * pass as `normalized` — the project_code is always stripped first.
  *
  * @param dirName - Directory name to extract token from
- * @returns The token portion (e.g. '01', '1009A', '999.6', 'PROJ-42')
+ * @returns The token portion (e.g. '02-01', '02-04.03', '999.6', 'PROJ-42')
  */
 export function extractPhaseToken(dirName: string): string {
-  // Try project-code-prefixed numeric: CK-01-name -> CK-01
+  // D-20: Try project-code-prefixed one-hyphen-then-dots token:
+  //   CK-02-04.03-slug → 02-04.03
+  // Pattern: [A-Z]{1,6} '-' MILESTONE '-' SUBINDEX ('.' DEEPER)*
+  // The token ends at the SECOND hyphen (which starts the slug), so we
+  // capture up to and NOT including that second hyphen run.
+  const codePrefixedOneHyphen = dirName.match(
+    /^[A-Z]{1,6}-(\d+[A-Z]?-\d+(?:\.\d+)*)(?:-|$)/i,
+  );
+  if (codePrefixedOneHyphen) return codePrefixedOneHyphen[1]!;
+
+  // D-20: Try plain one-hyphen-then-dots token (no project_code):
+  //   02-04.03-slug → 02-04.03
+  const plainOneHyphen = dirName.match(/^(\d+[A-Z]?-\d+(?:\.\d+)*)(?:-|$)/i);
+  if (plainOneHyphen) return plainOneHyphen[1]!;
+
+  // BACKWARDS COMPAT: Try project-code-prefixed all-dot (legacy form):
+  //   CK-02.04.03-slug → CK-02.04.03  (keep project_code here for legacy parity)
   const codePrefixed = dirName.match(/^([A-Z]{1,6}-\d+[A-Z]?(?:\.\d+)*)(?:-|$)/i);
-  if (codePrefixed) return codePrefixed[1];
-  // Try plain numeric: 01-name, 1009A-name, 999.6-name
+  if (codePrefixed) return codePrefixed[1]!;
+
+  // BACKWARDS COMPAT: Try plain numeric all-dot: 01-name, 1009A-name, 999.6-name
   const numeric = dirName.match(/^(\d+[A-Z]?(?:\.\d+)*)(?:-|$)/i);
-  if (numeric) return numeric[1];
+  if (numeric) return numeric[1]!;
+
   // Custom IDs: PROJ-42-name -> everything before the last segment that looks like a name
   const custom = dirName.match(/^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)(?:-[a-z]|$)/i);
-  if (custom) return custom[1];
+  if (custom) return custom[1]!;
   return dirName;
 }
 

@@ -31,13 +31,33 @@ export function assertSafeProjectCode(code: string): void {
   }
 }
 
-/** Generate kebab-case slug from description. */
+/**
+ * Generate kebab-case slug from description.
+ *
+ * **D-20 defensive guard (Plan 11, 2026-05-20):** if the produced slug's
+ * first hyphen-segment is pure-numeric (e.g. `404-page` → first segment
+ * `404` is all digits), prefix `p-` as a disambiguator. Without this guard,
+ * a slug like `404-page` in a one-hyphen dir `02-01-404-page` would cause
+ * a greedy parser to read the token as `02-01-404` (three numeric segments)
+ * rather than `02-01` (correct token) + `404-page` (slug). The one-hyphen
+ * TOKEN regex is the primary disambiguator; this guard is a DEFENSIVE
+ * backstop for hand-written or sloppily-greedy parsers.
+ *
+ * No existing GSD/carekit dir has this collision — verified pre-merge.
+ * Forward-only guard: applies only to newly generated slugs.
+ */
 export function generatePhaseSlug(text: string): string {
-  return text
+  const slug = text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .substring(0, 60);
+  // Defensive guard: if first hyphen-segment is all digits, prefix 'p-'
+  // to prevent a greedy parser from mistaking it for a phase sub-index.
+  if (slug && /^[0-9]+(?:-|$)/.test(slug)) {
+    return ('p-' + slug).substring(0, 60);
+  }
+  return slug;
 }
 
 export function parseMultiwordArg(args: string[], flag: string): string | null {
