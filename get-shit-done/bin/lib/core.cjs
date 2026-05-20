@@ -736,6 +736,18 @@ function comparePhaseNum(a, b) {
  * Returns the token portion (e.g. '01', '1009A', '999.6', 'PROJ-42') or the full name if no separator.
  */
 function extractPhaseToken(dirName) {
+  // D-20 (Plan 11): try new one-hyphen-then-dots TOKEN form FIRST.
+  // TOKEN shape: \d+[A-Z]?-\d+(?:\.\d+)* — milestone integer, ONE hyphen, sub-index, then deeper dots.
+  // Because TOKEN holds exactly ONE hyphen, the second hyphen in the dir name starts the slug.
+
+  // Try project-code-prefixed one-hyphen-then-dots: CK-02-04.03-name → 02-04.03
+  const codePrefixedOneHyphen = dirName.match(/^[A-Z]{1,6}-(\d+[A-Z]?-\d+(?:\.\d+)*)(?:-|$)/i);
+  if (codePrefixedOneHyphen) return codePrefixedOneHyphen[1];
+  // Try plain one-hyphen-then-dots: 02-01-name, 02-04.03-name → 02-01, 02-04.03
+  const plainOneHyphen = dirName.match(/^(\d+[A-Z]?-\d+(?:\.\d+)*)(?:-|$)/i);
+  if (plainOneHyphen) return plainOneHyphen[1];
+
+  // BACKWARDS COMPAT: legacy all-dot form.
   // Try project-code-prefixed numeric: CK-01-name → CK-01, CK-01A.2-name → CK-01A.2
   const codePrefixed = dirName.match(/^([A-Z]{1,6}-\d+[A-Z]?(?:\.\d+)*)(?:-|$)/i);
   if (codePrefixed) return codePrefixed[1];

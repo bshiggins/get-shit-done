@@ -66,14 +66,21 @@ function readPhaseIdConventionFromDisk(cwd) {
 // T-2.01-06-01: allow-list of characters acceptable in a phase ID. Anything
 // else (`..`, `/`, `\`, shell metachars, spaces) is rejected before reaching
 // `git mv` or any FS-path construction.
-const VALID_PHASE_ID_RE = /^[0-9]+[A-Z]?(?:\.[0-9]+)*$/;
+// D-20 (Plan 11): accept both new one-hyphen form ('2-01', '02-04.03') and
+// legacy all-dot form ('2.01', '2.4.3') for backwards-compat during migration.
+// The hyphen is ONLY valid as the FIRST separator (milestone↔sub-index boundary);
+// any other special chars remain prohibited.
+const VALID_PHASE_ID_RE = /^[0-9]+[A-Z]?(?:[.-][0-9]+(?:\.[0-9]+)*)?$/;
 
-// ROADMAP heading scanner — matches "### Phase N[.NN]: Name". Tolerates the
-// `[bracket-token] ` prefix between hashes and "Phase" (D-03).
-const ROADMAP_HEADING_RE = /^(#{2,4})\s*(?:\[[^\]]+\]\s*)?Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)$/gm;
+// ROADMAP heading scanner — matches "### Phase N[-.]NN[.NN]: Name".
+// D-20 (Plan 11): TOKEN shape is `\d+[A-Z]?-\d+(?:\.\d+)*` (one-hyphen-then-dots).
+// Backwards-tolerant: also accepts the legacy all-dot `\d+[A-Z]?(?:\.\d+)*` shape.
+// Tolerates the `[bracket-token] ` prefix between hashes and "Phase" (D-03).
+const ROADMAP_HEADING_RE = /^(#{2,4})\s*(?:\[[^\]]+\]\s*)?Phase\s+(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:\s*([^\n]+)$/gm;
 
-// Legacy ROADMAP heading: top integer with NO decimal (e.g., `Phase 2:`, not `Phase 2.1:`).
-// These are the entries the migration rewrites.
+// Legacy ROADMAP heading: top integer with NO decimal and NO hyphen (e.g., `Phase 2:`).
+// These are the entries the migration rewrites to one-hyphen form.
+// D-20: excludes already-hyphenated IDs so idempotence works correctly.
 const ROADMAP_LEGACY_RE = /^(\d+)([A-Z])?$/;
 
 // Cross-ref dir-name pattern in STATE.md / PROJECT.md, e.g. `GSD-02-foo`.
@@ -93,45 +100,106 @@ function isValidPhaseId(phaseId) {
 }
 
 // Detect if a ROADMAP phase ID needs migration. Returns the canonical
-// ROADMAP-form successor (unpadded sub-index per D-06) or null if already
-// migrated / sentinel / invalid.
+// ROADMAP-form successor or null if already migrated / sentinel / invalid.
+//
+// D-20 (Plan 11): emits one-hyphen-then-dots form (FIRST sep hyphen,
+// deeper seps dot):
+//   - `Phase 2` → `Phase 2-1`  (bare integer → one-hyphen, D-06 unpadded sub)
+//   - `Phase 2.4.3` → `Phase 2-04.03` (all-dot deep form → one-hyphen, deeper dots)
+//     NOTE: ROADMAP heading sub-indices are PADDED for deep forms (per D-20
+//     "every integer segment pads to ≥2 digits" — only the immediate sub-index
+//     after the milestone integer gets the padding treatment).
+//
+// D-06: bare-integer migration sub-index in ROADMAP is UNPADDED (`2-1`, not `2-01`).
+// Deep-decimal migrations DO pad deeper segments for dir-name consistency.
+//
+// Returns null if:
+//   - already in one-hyphen canonical form (hyphen present after top integer)
+//   - sentinel range (0.NN, 999.NN)
+//   - invalid phase ID
 function migrateRoadmapPhaseId(phaseId) {
   if (!isValidPhaseId(phaseId)) return null;
   if (isSentinelPhaseId(phaseId)) return null;
-  const m = phaseId.match(ROADMAP_LEGACY_RE);
-  if (!m) return null; // already has a decimal — already migrated
-  return `${m[1]}${m[2] || ''}.1`;
+
+  // Case 1: bare integer (e.g. '2', '3A') → add '-1' (D-20 + D-06 unpadded)
+  const bareM = phaseId.match(ROADMAP_LEGACY_RE);
+  if (bareM) {
+    return `${bareM[1]}${bareM[2] || ''}-1`;
+  }
+
+  // Case 2: already has a hyphen (e.g. '2-1', '2-04.03') → already in canonical form
+  if (phaseId.includes('-')) return null;
+
+  // Case 3: all-dot form (e.g. '2.4.3', '2.1') → flip FIRST dot to hyphen,
+  // pad deeper integer segments to ≥2 digits.
+  // Split into parts: '2.4.3' → ['2', '4', '3']
+  const parts = phaseId.split('.');
+  if (parts.length < 2) return null; // shouldn't happen if isValidPhaseId passed
+  // Pad all segments except the first (milestone integer stays as-is per D-06)
+  const milestone = parts[0]; // unpadded milestone integer (e.g. '2')
+  const letter = milestone.match(/[A-Z]$/i)?.[0] ?? '';
+  const milestoneInt = milestone.replace(/[A-Z]$/i, '');
+  const subParts = parts.slice(1).map(p => (p.length < 2 && /^\d+$/.test(p)) ? '0' + p : p);
+  return `${milestoneInt}${letter}-${subParts.join('.')}`;
 }
 
-// Extract the phase ID from a dir basename like `GSD-02-foo` or `02.01-bar`.
+// Extract the phase ID from a dir basename like `GSD-02-01-foo` or `02-04.03-bar`.
 // Returns `{ projectCode, phaseId, slug }` or null if not a phase-dir shape.
+// D-20 (Plan 11): TOKEN shape is `\d+[A-Z]?-\d+(?:\.\d+)*` (one-hyphen-then-dots).
+// Because TOKEN holds exactly ONE hyphen, the hyphen BEFORE the slug is the
+// SECOND hyphen in the dir name → slug = remainder after the second hyphen.
+// Backwards-tolerant: also accepts legacy all-dot `\d+[A-Z]?(?:\.\d+)*` form
+// for dirs not yet migrated (carekit pattern, Plans 01-10 prototype dirs).
 function parsePhaseDirName(dirName) {
-  const m = dirName.match(/^(?:([A-Z]{1,6})-)?(\d+[A-Z]?(?:\.\d+)*)-(.+)$/);
-  if (!m) return null;
-  return { projectCode: m[1] || '', phaseId: m[2], slug: m[3] };
+  // Try new one-hyphen-then-dots form first:
+  //   [project_code-] MILESTONE - SUBINDEX (.DEEPER)* - slug
+  //   e.g. GSD-02-04.03-foo, 02-01-bar
+  const oneHyphen = dirName.match(/^(?:([A-Z]{1,6})-)?(\d+[A-Z]?-\d+(?:\.\d+)*)-(.+)$/);
+  if (oneHyphen) return { projectCode: oneHyphen[1] || '', phaseId: oneHyphen[2], slug: oneHyphen[3] };
+
+  // Backwards-compat: legacy all-dot form:
+  //   [project_code-] PHASE_ID - slug (where PHASE_ID is all-dot)
+  //   e.g. GSD-02.01-foo, 02.1-bar, GSD-02-foo (bare integer)
+  const allDot = dirName.match(/^(?:([A-Z]{1,6})-)?(\d+[A-Z]?(?:\.\d+)*)-(.+)$/);
+  if (allDot) return { projectCode: allDot[1] || '', phaseId: allDot[2], slug: allDot[3] };
+
+  return null;
 }
 
 // β padding (Phase 2.01 Finding #1, 2026-05-18): every integer component
-// of a phase ID pads to ≥2 digits. Idempotent — already-padded segments
-// pass through unchanged. Preserves 3+ digit sentinels like '999'.
-//   padPhaseId('2.1')   -> '02.01'
-//   padPhaseId('2.4.1') -> '02.04.01'
-//   padPhaseId('999.1') -> '999.01'
-//   padPhaseId('02.01') -> '02.01' (idempotent)
+// of a phase ID pads to ≥2 digits. D-20 (Plan 11): emits one-hyphen-then-dots
+// form for DIR names — first separator is hyphen, deeper separators are dots.
+// Idempotent — already-padded segments pass through unchanged.
+// Preserves 3+ digit sentinels like '999'.
+//   padPhaseId('2.1')   -> '02-01'    (one-hyphen, D-20)
+//   padPhaseId('2.4.3') -> '02-04.03' (one-hyphen + dots)
+//   padPhaseId('2.4.3.7') -> '02-04.03.07'
+//   padPhaseId('999.1') -> '999-01'   (sentinel — still padded)
+//   padPhaseId('02-01') -> '02-01'    (idempotent on already-hyphen form)
+//   padPhaseId('02.01') -> '02-01'    (legacy all-dot input → one-hyphen output)
 function padPhaseId(phaseId) {
-  return phaseId.split('.').map(p => p.length < 2 ? '0' + p : p).join('.');
+  // Normalise: split on either '-' or '.' (handles both one-hyphen and all-dot input)
+  const parts = phaseId.split(/[.\-]/);
+  const padded = parts.map(p => (p.length < 2 && /^\d+$/.test(p)) ? '0' + p : p);
+  if (padded.length === 1) return padded[0]; // bare integer, no separator
+  // D-20: join first two segments with hyphen, rest with dots
+  return padded[0] + '-' + padded.slice(1).join('.');
 }
 
 // Detect dirs whose phase ID has decimal segments needing padding (β rule).
 // Returns array of { from, to, oldPhaseId, newPhaseId, parsed }.
 // Skips dirs with bare-integer phase IDs (those are handled by the legacy
 // ROADMAP-driven path elsewhere in computeMigrationPlan).
+// D-20 (Plan 11): padPhaseId now emits one-hyphen-then-dots canonical form;
+// already-canonical dirs return `newPhaseId === parsed.phaseId` and are skipped
+// by the idempotence guard below.
 function detectPaddingDrift(dirs) {
   const renames = [];
   for (const dirName of dirs) {
     const parsed = parsePhaseDirName(dirName);
     if (!parsed) continue;
-    if (!parsed.phaseId.includes('.')) continue; // bare integer — legacy path
+    // Skip bare integers with no dot or hyphen separator (handled by ROADMAP-driven path).
+    if (!parsed.phaseId.includes('.') && !parsed.phaseId.includes('-')) continue;
     // D-07 sentinel ranges (999.NN, 0.NN) intentionally skipped for now —
     // preserves existing test behavior. Open question (CAREKIT-DOGFOOD-
     // FINDINGS.md Finding #1.5): should β padding apply to sentinels too
@@ -304,22 +372,29 @@ function computeMigrationPlan(cwd) {
   // Map each rename target to matching dirs on disk.
   // A dir is in-scope when its phase-ID portion exactly matches the legacy
   // ROADMAP id (e.g., ROADMAP says `Phase 2: Foo` and dir is `GSD-02-foo`).
+  // ONLY applies to bare-integer ROADMAP headings (e.g. `Phase 2:`) because:
+  //   - Deep-decimal headings (`Phase 2.4.3:`) are handled via detectPaddingDrift.
+  //   - Already-hyphenated headings are already canonical (migrateRoadmapPhaseId returns null).
   for (const edit of roadmapEdits) {
+    // Only run dir-matching for bare-integer ROADMAP IDs. Deep-decimal and
+    // hyphenated IDs are handled by detectPaddingDrift (avoids double-rename).
+    if (!ROADMAP_LEGACY_RE.test(edit.oldPhaseId)) continue;
     for (const dirName of dirs) {
       const parsed = parsePhaseDirName(dirName);
       if (!parsed) continue;
       // Normalize for compare: strip leading zeros from the integer portion.
       const dirTopInt = parsed.phaseId.match(/^0*(\d+)/);
       const editTopInt = edit.oldPhaseId.match(/^(\d+)/);
-      // Only migrate dirs whose phaseId has NO decimal (legacy form)
+      // Only migrate dirs whose phaseId has NO decimal and NO hyphen (bare-integer dir form)
       if (!dirTopInt || !editTopInt) continue;
-      if (parsed.phaseId.includes('.')) continue;
+      if (parsed.phaseId.includes('.') || parsed.phaseId.includes('-')) continue;
       if (dirTopInt[1] !== editTopInt[1]) continue;
 
       // Build new dir name. Reuse the heading's name for slug fidelity, but
       // honor the existing slug to avoid renaming filesystem identity.
+      // D-20 (Plan 11): dir uses one-hyphen form → `02-01` not `02.01`.
       // Pattern: `${projectCode}-${paddedNewId}-${existingSlug}`.
-      const padded = String(editTopInt[1]).padStart(2, '0') + '.01';
+      const padded = String(editTopInt[1]).padStart(2, '0') + '-01';
       const prefix = parsed.projectCode ? `${parsed.projectCode}-` : '';
       const newDirName = `${prefix}${padded}-${parsed.slug}`;
 

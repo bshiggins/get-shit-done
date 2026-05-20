@@ -413,7 +413,9 @@ function cmdVerifyKeyLinks(cwd, planFilePath, raw) {
   }, raw, verified === results.length ? 'valid' : 'invalid');
 }
 
-const PHASE_TOKEN_FROM_DIR_RE = /^(?:[A-Z]{1,6}-)?(\d+[A-Z]?(?:\.\d+)*)(?:-|$)/i;
+// D-20 (Plan 11): TOKEN shape is `\d+[A-Z]?-\d+(?:\.\d+)*` (one-hyphen-then-dots).
+// Backwards-tolerant: try one-hyphen form first, then legacy all-dot form.
+const PHASE_TOKEN_FROM_DIR_RE = /^(?:[A-Z]{1,6}-)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))(?:-|$)/i;
 const MILESTONE_ARCHIVE_DIR_RE = /^v\d+.*-phases$/i;
 
 function listMilestoneArchiveDirs(planBase) {
@@ -520,7 +522,9 @@ function checkMilestonePrefixMismatch(roadmapContent, warnings) {
   const sectionRe = /^##\s+(?:\[[^\]]+\]\s*)?(v\d+(?:\.\d+){1,2})(?:\s|$|[-—])/;
   // Phase-heading regex matches W001-W020 pattern at line 485 plus the
   // bracket-token tolerance landed in Plan 02 (D-03).
-  const phaseRe = /^#{2,4}\s*(?:\[[^\]]+\]\s*)?Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:/i;
+  // D-20 (Plan 11): TOKEN shape is `\d+[A-Z]?-\d+(?:\.\d+)*` (one-hyphen-then-dots).
+  // Backwards-tolerant: also accepts legacy all-dot `\d+[A-Z]?(?:\.\d+)*` shape.
+  const phaseRe = /^#{2,4}\s*(?:\[[^\]]+\]\s*)?Phase\s+(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:/i;
 
   let currentSectionMilestone = null;
 
@@ -567,8 +571,9 @@ function cmdValidateConsistency(cwd, raw) {
   const roadmapContent = extractCurrentMilestone(roadmapContentRaw, cwd);
 
   // Extract phases from ROADMAP (archived milestones already stripped)
+  // D-20 (Plan 11): TOKEN shape accepts one-hyphen-then-dots or legacy all-dot form.
   const roadmapPhases = new Set();
-  const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:/gi;
+  const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:/gi;
   let m;
   while ((m = phasePattern.exec(roadmapContent)) !== null) {
     roadmapPhases.add(m[1]);
@@ -739,7 +744,8 @@ function cmdValidateHealth(cwd, options, raw) {
   } else {
     const stateContent = fs.readFileSync(statePath, 'utf-8');
     // Extract phase references from STATE.md
-    const phaseRefs = [...stateContent.matchAll(/[Pp]hase\s+(\d+[A-Z]?(?:\.\d+)*)/g)].map(m => m[1]);
+    // D-20 (Plan 11): accept one-hyphen-then-dots or legacy all-dot form.
+    const phaseRefs = [...stateContent.matchAll(/[Pp]hase\s+(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))/g)].map(m => m[1]);
     // Bug #2633 — ROADMAP.md is the authority for which phases are valid.
     // STATE.md may legitimately reference current-milestone future phases
     // (not yet materialized on disk) and shipped-milestone history phases
@@ -750,7 +756,8 @@ function cmdValidateHealth(cwd, options, raw) {
     try {
       if (fs.existsSync(roadmapPath)) {
         const roadmapRaw = fs.readFileSync(roadmapPath, 'utf-8');
-        const all = [...roadmapRaw.matchAll(/#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)/gi)];
+        // D-20 (Plan 11): accept one-hyphen-then-dots or legacy all-dot form.
+        const all = [...roadmapRaw.matchAll(/#{2,4}\s*Phase\s+(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))/gi)];
         for (const m of all) validPhases.add(m[1]);
       }
     } catch { /* intentionally empty */ }
@@ -897,7 +904,8 @@ function cmdValidateHealth(cwd, options, raw) {
     const roadmapContentRaw = fs.readFileSync(roadmapPath, 'utf-8');
     const roadmapContent = extractCurrentMilestone(roadmapContentRaw, cwd);
     const roadmapPhases = new Set();
-    const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:/gi;
+    // D-20 (Plan 11): accept one-hyphen-then-dots or legacy all-dot form.
+    const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:/gi;
     let m;
     while ((m = phasePattern.exec(roadmapContent)) !== null) {
       roadmapPhases.add(m[1]);
@@ -909,7 +917,8 @@ function cmdValidateHealth(cwd, options, raw) {
     // summary list (- [ ] **Phase N:**). These phases are intentionally absent
     // from disk -- W006 must not fire for them (#2009).
     const notStartedPhasesCanon = new Set();
-    const uncheckedPattern = /-\s*\[\s\]\s*\*{0,2}Phase\s+(\d+[A-Z]?(?:\.\d+)*)[:\s*]/gi;
+    // D-20 (Plan 11): accept one-hyphen-then-dots or legacy all-dot form.
+    const uncheckedPattern = /-\s*\[\s\]\s*\*{0,2}Phase\s+(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))[:\s*]/gi;
     let um;
     while ((um = uncheckedPattern.exec(roadmapContent)) !== null) {
       notStartedPhasesCanon.add(canonicalPhaseId(um[1]));

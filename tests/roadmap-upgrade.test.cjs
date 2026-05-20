@@ -138,12 +138,13 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
   });
 
   test('rollback: mid-migration fault triggers atomic rollback to pre-migration state', () => {
-    // Inject fault: pre-create the rename target dir `GSD-03.01-bar` alongside
+    // Inject fault: pre-create the rename target dir `GSD-03-01-bar` alongside
     // the legacy `GSD-03-bar` source. The migration plans renames for both
-    // Phase 2 and Phase 3; the second (`git mv GSD-03-bar GSD-03.01-bar`) fails
+    // Phase 2 and Phase 3; the second (`git mv GSD-03-bar GSD-03-01-bar`) fails
     // because the destination already exists. The catch-block rolls back via
     // `git reset --hard <sentinel>`, restoring the first (already-completed)
     // rename of GSD-02-foo too. End state: pre-migration baseline.
+    // D-20: collision target is now the one-hyphen form `GSD-03-01-bar`.
     writeRoadmap(tmpDir,
       '# Roadmap\n\n### Phase 2: Foo\n\n### Phase 3: Bar\n'
     );
@@ -155,7 +156,8 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     // (surprising but documented), so we use a FILE at the dest path. `git mv
     // source-dir dest-file` fails because the destination is a file, not a
     // directory.
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', 'GSD-03.01-bar'), 'collision sentinel');
+    // D-20: collision target uses the one-hyphen form (not the old dot form).
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', 'GSD-03-01-bar'), 'collision sentinel');
     gitCommit(tmpDir, 'fixture: rollback bait (file at rename destination)');
 
     // Capture pre-migration ROADMAP + dir set for rollback verification
