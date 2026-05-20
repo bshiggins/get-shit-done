@@ -424,6 +424,7 @@ function runStatusline() {
     // Failure here must never break the statusline — wrap the entire lookup.
     let lastCmdSuffix = '';
     let position = 'end';
+    let layout = '';
     try {
       const cfg = readGsdConfig(dir);
       if (getConfigValue(cfg, 'statusline.show_last_command') === true) {
@@ -435,6 +436,8 @@ function runStatusline() {
       }
       const cfgPos = getConfigValue(cfg, 'statusline.context_position');
       if (cfgPos != null) position = cfgPos;
+      const cfgLayout = getConfigValue(cfg, 'statusline.layout');
+      if (cfgLayout != null) layout = cfgLayout;
     } catch (e) {
       // Never break the statusline on config/transcript errors
     }
@@ -447,7 +450,7 @@ function runStatusline() {
         ? `\x1b[2m${gsdStateStr}\x1b[0m`
         : null;
 
-    process.stdout.write(composeStatusline({ gsdUpdate, model, ctx, middle, dirname, lastCmdSuffix, position }));
+    process.stdout.write(composeStatusline({ gsdUpdate, model, ctx, middle, dirname, lastCmdSuffix, position, layout }));
   } catch (e) {
     // Silent fail - don't break statusline on parse errors
   }
@@ -469,10 +472,18 @@ function runStatusline() {
  * @param {'end'|'front'} [opts.position='end']
  *   - 'end'   (default): ctx appended after dirname — preserved byte-for-byte
  *   - 'front': ctx immediately after model name so the meter stays visible in narrow terminals
+ * @param {string} [opts.layout='']
+ *   - 'stacked': opt-in two-line layout (Line 1 = GSD state; Line 2 = model/ctx/dir) — only
+ *     activates when middle is present (GSD project dirs); non-GSD dirs stay single-line.
+ *     Matches GSD's pre-1.42.2 inline shape; opt-in via statusline.layout=stacked.
+ *   - '' / unset (default): single-line output (byte-for-byte unchanged)
  *
  * Invalid position values are silently coerced to 'end' — config-set schema rejects
  * invalid values upfront; runtime fallback defends against stale/corrupt configs
  * without breaking the statusline.
+ *
+ * NOTE: the model segment is intentionally NOT modified here (no formatModelDisplay
+ * patch for "(1M context)" / effort tier stripping — that stays HQ-local per D-26 patch 3).
  */
 function composeStatusline({
   gsdUpdate = '',
@@ -482,11 +493,27 @@ function composeStatusline({
   dirname,
   lastCmdSuffix = '',
   position = 'end',
+  layout = '',
 } = {}) {
   const modelSeg = `\x1b[2m${model}\x1b[0m`;
   const dirSeg = `\x1b[2m${dirname}\x1b[0m`;
   // Coerce invalid values to 'end' (belt-and-suspenders; see JSDoc above)
   const pos = position === 'front' ? 'front' : 'end';
+
+  // Two-line layout: opt-in via statusline.layout=stacked, only when middle is present.
+  // Line 1 = `${gsdUpdate}${middle}` (GSD state/task — milestone, phase, progress)
+  // Line 2 = the position-aware model/ctx/dir/lastCmd segment (gsdUpdate moved to Line 1)
+  // Matches GSD's pre-1.42.2 inline shape; enabled via statusline.layout=stacked.
+  if (layout === 'stacked' && middle) {
+    const line1 = `${gsdUpdate}${middle}`;
+    let line2;
+    if (pos === 'front') {
+      line2 = `${modelSeg}${ctx} │ ${dirSeg}${lastCmdSuffix}`;
+    } else {
+      line2 = `${modelSeg} │ ${dirSeg}${ctx}${lastCmdSuffix}`;
+    }
+    return `${line1}\n${line2}`;
+  }
 
   if (pos === 'front') {
     if (middle) return `${gsdUpdate}${modelSeg}${ctx} │ ${middle} │ ${dirSeg}${lastCmdSuffix}`;
@@ -515,6 +542,7 @@ function renderStatusline(data) {
 
   let lastCmdSuffix = '';
   let position = 'end';
+  let layout = '';
   try {
     const cfg = readGsdConfig(dir);
     if (getConfigValue(cfg, 'statusline.show_last_command') === true) {
@@ -525,11 +553,13 @@ function renderStatusline(data) {
     }
     const cfgPos = getConfigValue(cfg, 'statusline.context_position');
     if (cfgPos != null) position = cfgPos;
+    const cfgLayout = getConfigValue(cfg, 'statusline.layout');
+    if (cfgLayout != null) layout = cfgLayout;
   } catch (e) { /* swallow */ }
 
   const gsdStateStr = formatGsdState(readGsdState(dir) || {});
   const middle = gsdStateStr ? `\x1b[2m${gsdStateStr}\x1b[0m` : null;
-  return composeStatusline({ model, ctx: '', middle, dirname, lastCmdSuffix, position });
+  return composeStatusline({ model, ctx: '', middle, dirname, lastCmdSuffix, position, layout });
 }
 
 module.exports.renderStatusline = renderStatusline;

@@ -456,6 +456,12 @@ function cmdConfigSet(cwd, keyPath, value, raw) {
     error(`Invalid statusline.context_position '${value}'. Valid values: ${VALID_CONTEXT_POSITIONS.join(', ')}`);
   }
 
+  // Statusline layout enum validation (Plan 16 / D-26)
+  const VALID_STATUSLINE_LAYOUTS = ['stacked'];
+  if (keyPath === 'statusline.layout' && !VALID_STATUSLINE_LAYOUTS.includes(String(parsedValue))) {
+    error(`Invalid statusline.layout '${value}'. Valid values: ${VALID_STATUSLINE_LAYOUTS.join(', ')}`);
+  }
+
   // Fallow scope + profile enum validation (#3424)
   const VALID_FALLOW_SCOPES = ['phase', 'repo'];
   if (keyPath === 'code_quality.fallow.scope' && !VALID_FALLOW_SCOPES.includes(String(parsedValue))) {

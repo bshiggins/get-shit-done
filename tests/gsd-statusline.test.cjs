@@ -15,7 +15,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { parseStateMd, formatGsdState, readGsdState } = require('../hooks/gsd-statusline.js');
+const { parseStateMd, formatGsdState, readGsdState, composeStatusline } = require('../hooks/gsd-statusline.js');
+const { VALID_CONFIG_KEYS } = require('../get-shit-done/bin/lib/config-schema.cjs');
 
 // ─── parseStateMd ───────────────────────────────────────────────────────────
 
@@ -369,5 +370,114 @@ describe('context meter respects CLAUDE_CODE_AUTO_COMPACT_WINDOW (#2219)', () =>
     const { rawUsedPct } = runHook(50, 1_000_000, 400_000);
     assert.strictEqual(rawUsedPct, 50,
       'bridge used_pct must be raw (100-50=50) regardless of CLAUDE_CODE_AUTO_COMPACT_WINDOW');
+  });
+});
+
+// ─── Plan 16: Two-line opt-in layout (statusline.layout=stacked) ─────────────
+
+describe('composeStatusline two-line layout (D-26 / Plan 16)', () => {
+  // (a) Two lines when layout=stacked AND middle present
+  test('layout=stacked + middle present → two lines joined by \\n', () => {
+    const out = composeStatusline({
+      model: 'Claude',
+      dirname: 'proj',
+      middle: 'v1.0 · executing',
+      layout: 'stacked',
+    });
+    assert.ok(out.includes('\n'), 'output must contain a newline in stacked mode');
+    const lines = out.split('\n');
+    assert.strictEqual(lines.length, 2, 'output must have exactly 2 lines in stacked mode');
+    assert.ok(lines[0].includes('v1.0 · executing'), 'Line 1 must contain the middle segment');
+    assert.ok(lines[1].includes('Claude'), 'Line 2 must contain the model segment');
+    assert.ok(lines[1].includes('proj'), 'Line 2 must contain the dir segment');
+  });
+
+  // (b) Single line when layout unset (default)
+  test('layout unset (default) with middle present → single line (byte-for-byte unchanged)', () => {
+    const defaultOut = composeStatusline({
+      model: 'Claude',
+      dirname: 'proj',
+      middle: 'v1.0 · executing',
+    });
+    const explicitDefaultOut = composeStatusline({
+      model: 'Claude',
+      dirname: 'proj',
+      middle: 'v1.0 · executing',
+      layout: '',
+    });
+    assert.ok(!defaultOut.includes('\n'), 'default output must be single-line (no newline)');
+    assert.strictEqual(defaultOut, explicitDefaultOut, 'empty layout must equal default');
+  });
+
+  // (c) Single line when layout=stacked but middle absent (non-GSD dir)
+  test('layout=stacked + middle absent → single line (non-GSD dir stays one-line)', () => {
+    const out = composeStatusline({
+      model: 'Claude',
+      dirname: 'non-gsd-dir',
+      layout: 'stacked',
+    });
+    assert.ok(!out.includes('\n'), 'output must be single-line when middle is absent');
+  });
+
+  // Line 1 contains gsdUpdate + middle; Line 2 has no gsdUpdate
+  test('layout=stacked: Line 1 = gsdUpdate + middle; Line 2 = model/dir segment', () => {
+    const gsdUpdate = '\x1b[33m⬆ /gsd:update\x1b[0m │ ';
+    const out = composeStatusline({
+      model: 'Claude',
+      dirname: 'proj',
+      middle: 'v1.0 · executing',
+      layout: 'stacked',
+      gsdUpdate,
+    });
+    const lines = out.split('\n');
+    assert.ok(lines[0].startsWith(gsdUpdate), 'Line 1 must start with gsdUpdate');
+    assert.ok(lines[0].includes('v1.0 · executing'), 'Line 1 must include middle');
+    assert.ok(!lines[1].includes('gsd:update'), 'Line 2 must NOT contain gsdUpdate');
+  });
+
+  // position=front + stacked: Line 2 uses front positioning
+  test('layout=stacked + position=front + ctx → Line 2 uses front positioning', () => {
+    const ctx = ' bar';
+    const out = composeStatusline({
+      model: 'Claude',
+      dirname: 'proj',
+      middle: 'v1.0 · executing',
+      layout: 'stacked',
+      position: 'front',
+      ctx,
+    });
+    const lines = out.split('\n');
+    assert.strictEqual(lines.length, 2, 'must produce two lines');
+    assert.ok(lines[1].includes(ctx), 'Line 2 must contain ctx in front mode');
+    // ctx should precede the dir segment in front mode
+    const ctxIdx = lines[1].indexOf(ctx);
+    const dirIdx = lines[1].indexOf('proj');
+    assert.ok(ctxIdx < dirIdx, 'ctx must precede dirname in Line 2 front mode');
+  });
+
+  // position=end + stacked: Line 2 uses end positioning
+  test('layout=stacked + position=end (default) + ctx → Line 2 uses end positioning', () => {
+    const ctx = ' bar';
+    const out = composeStatusline({
+      model: 'Claude',
+      dirname: 'proj',
+      middle: 'v1.0 · executing',
+      layout: 'stacked',
+      position: 'end',
+      ctx,
+    });
+    const lines = out.split('\n');
+    assert.strictEqual(lines.length, 2, 'must produce two lines');
+    const dirIdx = lines[1].indexOf('proj');
+    const ctxIdx = lines[1].indexOf(ctx);
+    assert.ok(ctxIdx > dirIdx, 'ctx must follow dirname in Line 2 end mode');
+  });
+
+  // (d) Config-schema parity: statusline.layout must be in VALID_CONFIG_KEYS
+  test('config schema registers statusline.layout (Plan 16 / D-26 parity guard)', () => {
+    assert.ok(
+      VALID_CONFIG_KEYS.has('statusline.layout'),
+      'statusline.layout must be in VALID_CONFIG_KEYS',
+    );
   });
 });

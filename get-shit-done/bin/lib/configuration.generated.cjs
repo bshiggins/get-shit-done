@@ -170,6 +170,7 @@ const SCHEMA_MANIFEST = {
     "workflow.context_coverage_gate",
     "statusline.show_last_command",
     "statusline.context_position",
+    "statusline.layout",
     "workflow.ui_review",
     "workflow.max_discuss_passes",
     "features.thinking_partner",
