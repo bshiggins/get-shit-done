@@ -1,88 +1,71 @@
 # HANDOFF — get-shit-done
 
-## Active — Phase 2.01 milestone-prefixed convention (2026-05-18 close)
+## 🔄 PIVOT (2026-05-20): bracket model `[project.milestone] phase.subphase-plan`
 
-**Primary branch:** `feat/milestone-prefixed-phase-ids` at `a86ed00d` — 32 commits ahead of `origin/main` (not pushed)
-**Worktree branch with additional fixes:** `chore/dogfood-tool-fixes` at `28f933d3` — 5 commits NOT YET rebased into the primary PR branch
-**Worktree path:** `/Users/Higgins/code/get-shit-done-worktrees/tool-fixes/`
-**Upstream issue:** [#3712](https://github.com/gsd-build/get-shit-done/issues/3712) filed 2026-05-18 — currently `needs-triage`, awaiting `approved-enhancement`
+**Decision (Brandon-directed, end of a long session):** Re-architect the naming convention away from milestone-**prefixed** phase IDs (milestone *inside* the token, `CK-02-02.01`) to the **bracket model** — surfaced everywhere as:
 
-### What this session shipped
+```
+[CK.02] 02.02-00   =   [{project}.{milestone}] {phase}.{subphase}-{plan}
+```
 
-**Plan 09 fully executed and closed** (all 4 sub-objectives):
-- Dogfood snapshot + 4 evidence checkpoints captured
-- CHANGELOG `[Unreleased]` entries (hyphen-form per D-20)
-- W021 next-step pointer + installer post-upgrade discovery notice
-- ENHANCEMENT-ISSUE.md drafted, reviewed, and FILED at gsd-build/get-shit-done#3712
+- `[CK.02]` — project + milestone (lifted OUT of the token)
+- `02.02` — phase.subphase (dots for all phase-levels)
+- `-00` — plan (one hyphen, only ever the plan)
 
-**D-20 (NEW decision, Brandon-directed 2026-05-18):** convention separator flipped dot→hyphen (`Phase M-NN` not `M.NN`) to avoid semver collision at milestone ≥10. Rationale captured in issue body Part 1 + Alternative #7. Prototype code (Plans 01-07) still uses dot — Plan 10's first task is the flip.
+A phase with no subphase reads `[CK.02] 02-00`; a subphase `[CK.02] 02.02`; its plan `[CK.02] 02.02-00`.
 
-**Real-world dogfood findings + tool fixes** (on `chore/dogfood-tool-fixes` worktree):
-| Commit | Finding | What |
+**Scope: on-disk too** — not just display. Brandon: *"this is what we should have done from the beginning."* **No code has been shown to Tom** (only issue #3712 is filed, no PR), so we are free to re-architect; #3712's "milestone-prefixed" framing must be reconsidered/replaced.
+
+**Why it's the right foundation:** there are **3 numeric dimensions** (milestone, phase-path incl. subphases, plan) but only **2 separators** (hyphen, dot). The prefixed model crammed all 3 into one token → forced a collision (subphase-dot vs plan-dot, or two-hyphen ambiguity). Lifting milestone into `[project.milestone]` leaves the token with only phase-levels (dots) + plan (one hyphen) → **zero collision, no marker needed.** It also removes the semver ambiguity that D-20's hyphen flip was navigating (`Phase 10.01` reads as a version) — because the token no longer leads with the milestone.
+
+### Fate of today's campaign (Phase GSD-02.01, 16 plans, 24 commits on `feat/milestone-prefixed-phase-ids` @ `5219f746`)
+
+The campaign implemented the **milestone-prefixed** model + the corrected one-hyphen-then-dots D-20 flip. Under the bracket pivot:
+
+| Plan | Decision | Fate under bracket model |
 |---|---|---|
-| `1e072bce` | #3 | validator W006/W007 canonical pairing (dir + heading harmonize via getPhaseDirFromPhaseId) |
-| `6f08c0dd` | #5 | validator archive walk: no fallback to previous-milestone archive when active milestone has no archive dir |
-| `430419f5` | I + #4 | helper accepts active-milestone override + W021 detector tightened to H2-only sections |
-| `28f933d3` | #2 | migrator detects padding drift on already-decimal phase IDs (CK-02.1 → CK-02.01), internal file renames, bulk cross-ref rewrites across all .md (archive excluded) |
+| 11 | D-20 dot→hyphen flip | **LIKELY REVERT** — milestone in `[CK.02]` removes the semver collision the hyphen solved; token reverts to dots + plan-hyphen |
+| 12 | D-23 Block-1 migrator features | **REWORK** — migrator retargets the bracket form; the 3 Block-1 features themselves still apply |
+| 13 | D-21 read-side numeric matcher | **KEEP** — model-agnostic padding tolerance; this is what actually fixed the original duplicate-dir bug (proven on live CareKit) |
+| 14 | D-22 auto-trigger | **REWORK** — drift detection retargets the bracket canonical form |
+| 15 | D-25 banner/label render | **REWORK** — `getPhaseDisplayLabel` emits `[CK.02] 02.02-00` instead of `[GSD] 02-01` |
+| 16 | D-26 statusline | **REWORK** — token rendering retargets bracket form; two-line opt-in + D-19 glyph survive |
 
-**Empirical validation:** ran extended migrator against fresh-from-main Carekit worktree. Result: 14 dir renames + 164 internal file renames + 150 cross-ref rewrites, atomic, zero duplicates. Matches manual cleanup script output exactly for Block 2 work. Carekit went 56 → 3 warnings on the manual-cleanup branch.
+All 24 commits stay on the branch as intermediate history. Suite was green at pivot: **9423/9424** (the 1 failure is pre-existing `bug-3164`, milestone-archive consistency — unrelated; worth fixing separately for a clean PR suite).
 
-**Caught + fixed mid-dogfood:** rewrite-ordering bug (writes happened after renames, created duplicates). Fix landed in `28f933d3` with comment block documenting the bug to prevent regression. Validates the dogfood loop itself.
+### ⚠️ OPEN — settle FIRST before re-tooling: on-disk encoding
 
-### Next session priorities (after `/vision-refresh`)
+Paths can't hold brackets, so the `[project.milestone]` part needs an on-disk encoding. Two candidates:
 
-**Pre-requisites before opening the upstream PR:**
-1. **Dot → hyphen flip** across prototype code (~1-2 hr regex+test pass across helpers.ts, helpers.generated.cjs, roadmap-upgrade.cjs, verify.cjs, all tests with dot-form fixtures)
-2. **Rebase `chore/dogfood-tool-fixes` into `feat/milestone-prefixed-phase-ids`** (~15 min) — 5 commits forward
-3. **Run `cd sdk && npm install && npm run gen:helpers`** to regenerate CJS adapter properly (manually mirrored during session)
+- **Option A — milestone-grouped folders:** `.planning/phases/CK.02/02.02-slug/`. Cleanest namespace; mirrors the existing `.planning/milestones/v*-phases/` archive shape. **But** breaks GSD's deep assumption that phase dirs are flat siblings under `phases/` (SDK globs `phases/*`, the migrator, discovery all assume flat) → large SDK change.
+- **Option B — inline `project.milestone` prefix (RECOMMENDED):** `CK.02-02.02-slug/`. Stays flat. **Tiny delta from today's D-20 form** — only the project↔milestone joiner changes (`CK-02` → `CK.02`). Critically, the **file** name then omits the milestone (it's in the dir prefix): a subphase plan is `02.02-00-PLAN.md` = phase.subphase-plan = dots + one hyphen → **the plan collision dissolves on disk too**, no marker. (Note the cosmetic double-number: `CK.02-02.02` = project.milestone `CK.02`, phase `02`, subphase... parseable, anchored by the `[A-Z]+\.\d+` prefix.)
 
-**Strongly recommended before opening the PR:**
-4. **Build Block 1 migrator features** (~2 hr total) — wave frontmatter retrofit, orphan SUMMARY slug matching, deprecated config key removal. Closes the "59% there" gap (23 of 56 Carekit warnings still need these).
+**Migration must handle THREE input forms:** legacy dot (`CK-02.02`), today's milestone-prefixed (`CK-02-02.01`), and the new bracket-on-disk target. Idempotence + dirty-tree guard (D-11/D-12) carry over.
 
-**Nice to have:**
-5. **Dogfood on more projects** (MUC, Eclipse, CCCo, finance) — pattern variance check, ~15 min each
-6. **Decide sentinel β padding** (open question, currently skipped to preserve existing test)
+### Next session — re-architecture plan
 
-**After `approved-enhancement` label arrives** (Plan 10):
-7. Push fork + open PR + STOP-AT-PUSH per D-16
+1. **Settle the on-disk encoding** (recommend Option B) + the exact dir/file/ROADMAP/cross-ref grammar. This is a schema decision — review with Brandon (schema-review-with-user).
+2. **Capture as new decisions** (supersede D-20/D-25/D-26; keep D-21/D-23 intent) — likely a fresh phase rather than more plans bolted onto GSD-02.01, since this is a re-foundation.
+3. **Re-plan + execute:** revert Plan 11's flip; retarget migrator (Plan 12 logic) + auto-trigger (14) + render helper (15) + statusline (16) to the bracket form; keep Plan 13's matcher.
+4. **Bar: zero old-form anywhere** — after migration, grep `.planning/` for legacy/prefixed forms must return nothing; GSD's *emit* side must never produce old-form going forward (not just migrate). Plan-IDs are IN scope now (no longer deferred).
+5. **Re-dogfood on a disposable CareKit worktree** (the pattern proven this session: `~/code/carekit-worktrees/gsd-dogfood`, off CareKit's current branch — read-only checks on live, mutating checks on the worktree).
+6. **Reconsider #3712** — its title/body describe milestone-prefixed; rewrite to the bracket proposal before any PR.
 
-### Already complete (this convention work, cumulative)
+### Validated this session (against LIVE/worktree CareKit — keep as evidence)
 
-| Plan | What | Status |
-|---|---|---|
-| 01 | SDK helpers + CJS adapter | ✅ on primary branch |
-| 02 | Heading regex bracket tolerance | ✅ on primary branch |
-| 03 | `phase_id_convention` config field + gen-time manifest fix | ✅ on primary branch |
-| 04 | core.cjs adopts helpers; prefix bug structural fix | ✅ on primary branch |
-| 05 | W021 validation + `roadmap validate` subcommand | ✅ on primary branch |
-| 06 | Migration tool (`gsd-tools roadmap upgrade`) | ✅ on primary branch (extended on worktree) |
-| 07 | Workflow files surface canonical phase-dir | ✅ on primary branch |
-| 08 | HQ statusline D-19 mismatch glyph | ✅ in HQ repo |
-| 09 | Dogfood + CHANGELOG + discoverability + ENHANCEMENT-ISSUE.md filed | ✅ closed; issue #3712 |
-| 10 | Push fork + open PR | 🚧 gated on `approved-enhancement` |
+- Read-side matcher (Plan 13): `CK-02.03` resolves from `02.3`, deep 3-level works, no false matches — **the original duplicate-dir bug is fixed** (this survives the pivot).
+- Migrator dry-run/apply: 15 dirs, idempotent, dirty-tree guard works. Validator: 0 tool noise (5 genuine content gaps remain). Auto-trigger: block+prompt with exact command. Statusline: two-line + token + D-19 glyph render. (These were validated for the *prefixed* form; re-validate after retargeting to bracket.)
 
-### Related: Carekit cleanup (cross-project this session)
+### Incidental finding (separate fix, not ours)
 
-- Manual cleanup branch `chore/milestone-prefixed-cleanup` (worktree at `~/code/carekit-worktrees/milestone-prefixed-cleanup`) — 4 commits, NOT yet merged to main, validates at 3 warnings (all known intentional drift)
-- Carekit primary checkout is on `chore/planning-state-2.8-wave1-sync` branch (the 2026-05-15 rescope commit landed via Brandon during this session) — NOT yet on main
-
-### Detailed findings + scoreboard
-
-Full session-by-session evidence in `.planning/phases/GSD-02.01-milestone-prefixed-phase-ids-migration/CAREKIT-DOGFOOD-FINDINGS.md` — 8 findings, the empirical scoreboard, recommended Plan 10 bundling, and follow-up issue scope.
-
-### Install status (unchanged from session start, with hot-copies for testing)
-
-- `~/.claude/get-shit-done/` runtime distribution at `v1.50.0-canary.0`
-- Hot-copied during this session for live testing of the 5 worktree-branch fixes (verify.cjs, helpers.generated.cjs, roadmap-upgrade.cjs all match `chore/dogfood-tool-fixes` worktree as of session end)
-- Production install path (symlink + npm install -g) unchanged from prior session HANDOFF
-
-### Phase 1 (PR A) status — unchanged
-
-- Issue [#2020](https://github.com/gsd-build/get-shit-done/issues/2020) — still awaiting `approved-enhancement`
-- Branch: `feat/announce-project-code` (separate from Phase 2.01)
+CareKit v3.0 discovery STATE renders `· milestone complete` at 0% — looks like a Scene-3 false-trigger in the statusline (`completed===total` when both ~0). Pre-existing; file separately.
 
 ---
 
-## ⚠️ Git workflow note — 2026-05-14
+## Phase 1 (PR A) status — unchanged
 
-Feature branches cut off `main`; worktrees for parallel sessions; no `release/*` branches. Canonical workflow lives in `~/.claude/rules/git-workflow.md`.
+- Issue [#2020](https://github.com/gsd-build/get-shit-done/issues/2020) — still awaiting `approved-enhancement`. Branch `feat/announce-project-code` (separate from the convention work).
+
+## ⚠️ Git workflow note
+
+Feature branches cut off `main`; worktrees for parallel sessions; no `release/*` branches. Canonical workflow in `~/.claude/rules/git-workflow.md`. The `feat/milestone-prefixed-phase-ids` branch holds all the convention work (prefixed + the rebased dogfood-tool-fixes); `chore/dogfood-tool-fixes` was rebased in during this session.
