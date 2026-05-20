@@ -273,4 +273,205 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     assert.equal(isValidPhaseId(''), false);
     assert.equal(isValidPhaseId('2; rm -rf /'), false);
   });
+
+  // ─── Task 1 (GSD-02.01-12): Wave frontmatter retrofit + deprecated config-key removal ─
+
+  // Helper: write a PLAN.md file with YAML frontmatter into a phase dir.
+  // If `wave` is null/undefined, the frontmatter omits the wave key.
+  function writePlanMd(tmpDir, phaseDirName, planBasename, { wave } = {}) {
+    const dir = path.join(tmpDir, '.planning', 'phases', phaseDirName);
+    fs.mkdirSync(dir, { recursive: true });
+    const waveLine = wave != null ? `wave: ${wave}\n` : '';
+    const content = `---\nphase: test\nplan: 1\n${waveLine}---\n\n# ${planBasename}\n`;
+    fs.writeFileSync(path.join(dir, planBasename), content);
+    return dir;
+  }
+
+  test('[D-23] wave retrofit: PLAN.md lacking wave: gets wave: 1 inserted (dry-run preview + --apply)', () => {
+    // RED: computeMigrationPlan should return frontmatterEdits array containing
+    // the wave retrofit action; dry-run preview exposes it; --apply writes the key.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
+    writeConfig(tmpDir, { project_code: 'TEST', phase_id_convention: 'milestone-prefixed' });
+    writePlanMd(tmpDir, 'TEST-02-01-foo', '02-01-01-PLAN.md', {}); // no wave
+    gitCommit(tmpDir, 'fixture: plan missing wave');
+
+    // Dry-run must include frontmatterEdits in preview
+    const dryResult = runUpgrade(tmpDir);
+    assert.ok(dryResult.success, `gsd-tools failed: ${dryResult.error || dryResult.output}`);
+    const dryJson = parseJson(dryResult);
+    assert.equal(dryJson.success, true);
+    assert.equal(dryJson.dryRun, true);
+    assert.ok(dryJson.preview, 'preview must exist');
+    assert.ok(Array.isArray(dryJson.preview.frontmatterEdits), 'preview.frontmatterEdits must be array');
+    assert.ok(dryJson.preview.frontmatterEdits.length >= 1, 'should have at least 1 wave retrofit');
+    const edit = dryJson.preview.frontmatterEdits[0];
+    assert.ok(edit.file, 'edit must have file');
+    assert.equal(edit.key, 'wave', 'edit must target wave key');
+    assert.equal(edit.value, 1, 'edit value must be 1');
+
+    // FS still unchanged after dry-run
+    const content = fs.readFileSync(path.join(tmpDir, '.planning', 'phases', 'TEST-02-01-foo', '02-01-01-PLAN.md'), 'utf8');
+    assert.ok(!content.includes('wave:'), 'PLAN.md must NOT have wave: after dry-run');
+
+    // --apply writes the wave key
+    const applyResult = runUpgrade(tmpDir, '--apply');
+    assert.ok(applyResult.success, `apply failed: ${applyResult.error || applyResult.output}`);
+    const applyJson = parseJson(applyResult);
+    assert.equal(applyJson.success, true);
+    const applied = fs.readFileSync(path.join(tmpDir, '.planning', 'phases', 'TEST-02-01-foo', '02-01-01-PLAN.md'), 'utf8');
+    assert.match(applied, /^wave: 1$/m, 'PLAN.md must contain wave: 1 after --apply');
+  });
+
+  test('[D-23] wave retrofit: PLAN.md that already has wave: is untouched (idempotent)', () => {
+    // RED: a plan with wave: 2 must not be modified by the migrator.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
+    writeConfig(tmpDir, { project_code: 'TEST', phase_id_convention: 'milestone-prefixed' });
+    writePlanMd(tmpDir, 'TEST-02-01-foo', '02-01-01-PLAN.md', { wave: 2 });
+    gitCommit(tmpDir, 'fixture: plan with wave already present');
+
+    const result = runUpgrade(tmpDir);
+    const json = parseJson(result);
+    assert.equal(json.dryRun, true);
+    // No retrofit needed — frontmatterEdits should be empty or absent
+    const edits = json.preview.frontmatterEdits || [];
+    const waveEdits = edits.filter(e => e.key === 'wave');
+    assert.equal(waveEdits.length, 0, 'plans with existing wave: must not appear in frontmatterEdits');
+  });
+
+  test('[D-23] deprecated config-key removal: quick_branch_template removed on --apply', () => {
+    // RED: computeMigrationPlan should record quick_branch_template removal;
+    // dry-run shows it; --apply removes it from config.json.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
+    writeConfig(tmpDir, {
+      project_code: 'TEST',
+      phase_id_convention: 'milestone-prefixed',
+      quick_branch_template: 'feat/{slug}',  // deprecated top-level key
+    });
+    mkPhaseDir(tmpDir, 'TEST-02-01-foo');
+    gitCommit(tmpDir, 'fixture: config with deprecated key');
+
+    // Dry-run must include configKeyRemovals in preview
+    const dryResult = runUpgrade(tmpDir);
+    assert.ok(dryResult.success, `gsd-tools failed: ${dryResult.error || dryResult.output}`);
+    const dryJson = parseJson(dryResult);
+    assert.equal(dryJson.dryRun, true);
+    assert.ok(Array.isArray(dryJson.preview.configKeyRemovals), 'preview.configKeyRemovals must be array');
+    assert.ok(dryJson.preview.configKeyRemovals.includes('quick_branch_template'),
+      'preview.configKeyRemovals must include quick_branch_template');
+
+    // FS unchanged after dry-run
+    const before = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
+    assert.equal(before.quick_branch_template, 'feat/{slug}', 'key must still be present after dry-run');
+
+    // --apply removes the key
+    const applyResult = runUpgrade(tmpDir, '--apply');
+    assert.ok(applyResult.success, `apply failed: ${applyResult.error || applyResult.output}`);
+    const applyJson = parseJson(applyResult);
+    assert.equal(applyJson.success, true);
+    const after = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
+    assert.equal(after.quick_branch_template, undefined, 'quick_branch_template must be removed by --apply');
+    assert.equal(after.phase_id_convention, 'milestone-prefixed', 'phase_id_convention must remain');
+  });
+
+  test('[D-23] deprecated config-key removal: config without deprecated keys is untouched', () => {
+    // RED: a config.json that does not contain quick_branch_template should
+    // have no configKeyRemovals in the plan.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
+    writeConfig(tmpDir, { project_code: 'TEST', phase_id_convention: 'milestone-prefixed' });
+    mkPhaseDir(tmpDir, 'TEST-02-01-foo');
+    gitCommit(tmpDir, 'fixture: clean config');
+
+    const result = runUpgrade(tmpDir);
+    const json = parseJson(result);
+    assert.equal(json.dryRun, true);
+    const removals = json.preview.configKeyRemovals || [];
+    assert.equal(removals.length, 0, 'configKeyRemovals must be empty when no deprecated keys present');
+  });
+
+  // ─── Task 2 (GSD-02.01-12): Orphan SUMMARY slug matching ─────────────────
+
+  // Helper: write a matched PLAN + orphan SUMMARY pair in a phase dir.
+  // planBasename: e.g. '2-6-01-utilities-PLAN.md'
+  // summaryBasename: e.g. '2-6-01-SUMMARY.md' (orphan — no slug)
+  function writePlanSummaryPair(tmpDir, phaseDirName, planBasename, summaryBasename) {
+    const dir = path.join(tmpDir, '.planning', 'phases', phaseDirName);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, planBasename), `---\nphase: test\nplan: 1\nwave: 1\n---\n# Plan\n`);
+    fs.writeFileSync(path.join(dir, summaryBasename), `# Summary\n`);
+    return dir;
+  }
+
+  test('[D-23] orphan SUMMARY: slug-mismatch SUMMARY is renamed to match PLAN slug', () => {
+    // RED: given `2-6-01-utilities-PLAN.md` and orphan `2-6-01-SUMMARY.md`,
+    // the migrator must schedule a rename of the SUMMARY to `2-6-01-utilities-SUMMARY.md`.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-6: Utilities\n');
+    writeConfig(tmpDir, { project_code: 'CK' });
+    writePlanSummaryPair(
+      tmpDir,
+      'CK-02-06-utilities',
+      '2-6-01-utilities-PLAN.md',  // PLAN has slug
+      '2-6-01-SUMMARY.md',          // SUMMARY is orphan (no slug)
+    );
+    gitCommit(tmpDir, 'fixture: orphan summary');
+
+    // Dry-run: must show the SUMMARY rename in internalFileRenames
+    const dryResult = runUpgrade(tmpDir);
+    assert.ok(dryResult.success, `gsd-tools failed: ${dryResult.error || dryResult.output}`);
+    const dryJson = parseJson(dryResult);
+    assert.equal(dryJson.dryRun, true);
+    assert.ok(Array.isArray(dryJson.preview.internalFileRenames), 'preview.internalFileRenames must be array');
+    const summaryRename = dryJson.preview.internalFileRenames.find(r =>
+      r.from === '2-6-01-SUMMARY.md' && r.to === '2-6-01-utilities-SUMMARY.md'
+    );
+    assert.ok(summaryRename, `expected rename from 2-6-01-SUMMARY.md → 2-6-01-utilities-SUMMARY.md in internalFileRenames; got: ${JSON.stringify(dryJson.preview.internalFileRenames)}`);
+
+    // --apply renames the file
+    const applyResult = runUpgrade(tmpDir, '--apply');
+    assert.ok(applyResult.success, `apply failed: ${applyResult.error || applyResult.output}`);
+    const applyJson = parseJson(applyResult);
+    assert.equal(applyJson.success, true);
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', 'CK-02-06-utilities');
+    assert.ok(fs.existsSync(path.join(phaseDir, '2-6-01-utilities-SUMMARY.md')), 'renamed SUMMARY must exist');
+    assert.ok(!fs.existsSync(path.join(phaseDir, '2-6-01-SUMMARY.md')), 'orphan SUMMARY must be gone');
+  });
+
+  test('[D-23] orphan SUMMARY: SUMMARY slug already matches PLAN — no rename (idempotent)', () => {
+    // RED: when SUMMARY slug already matches, internalFileRenames must not
+    // include a rename for this SUMMARY.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-6: Utilities\n');
+    writeConfig(tmpDir, { project_code: 'CK' });
+    writePlanSummaryPair(
+      tmpDir,
+      'CK-02-06-utilities',
+      '2-6-01-utilities-PLAN.md',
+      '2-6-01-utilities-SUMMARY.md', // already has slug — idempotent
+    );
+    gitCommit(tmpDir, 'fixture: summary already has slug');
+
+    const result = runUpgrade(tmpDir);
+    const json = parseJson(result);
+    assert.equal(json.dryRun, true);
+    const renames = json.preview.internalFileRenames || [];
+    const slugRenames = renames.filter(r => r.from.endsWith('-SUMMARY.md'));
+    assert.equal(slugRenames.length, 0, 'no SUMMARY renames expected when slug already matches');
+  });
+
+  test('[D-23] orphan SUMMARY: phase-level rollup SUMMARY with no matching PLAN is left alone', () => {
+    // RED: a SUMMARY file that has no matching PLAN (e.g. a phase-level rollup)
+    // must NOT be renamed. Finding #6 is deferred.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
+    writeConfig(tmpDir, { project_code: 'TEST' });
+    const dir = path.join(tmpDir, '.planning', 'phases', 'TEST-02-01-foo');
+    fs.mkdirSync(dir, { recursive: true });
+    // Only a rollup SUMMARY, no PLAN file
+    fs.writeFileSync(path.join(dir, 'TEST-02-01-foo-SUMMARY.md'), '# Phase Rollup\n');
+    gitCommit(tmpDir, 'fixture: rollup summary only');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true);
+    // Rollup SUMMARY must still exist unchanged
+    assert.ok(fs.existsSync(path.join(dir, 'TEST-02-01-foo-SUMMARY.md')), 'rollup SUMMARY must not be renamed');
+  });
 });
