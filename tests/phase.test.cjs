@@ -199,6 +199,56 @@ describe('phase next-decimal command', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// phase next-decimal D-21: numeric-tolerant directory scan (Plan 13)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('phase next-decimal D-21 numeric-tolerant dir scan', () => {
+  // Tests that cmdPhaseNextDecimal's dirPattern scan recognizes canonical
+  // padded dirs when the base phase input is unpadded (or vice versa).
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  test('[D-21] padded canonical dirs recognized with unpadded base input (D-20 one-hyphen form)', () => {
+    // Canonical padded dirs: CK-02-01-foo, CK-02-02-bar
+    // Base input: '2' (unpadded) → normalized '02'
+    // dirPattern bug: '^(?:[A-Z]{1,6}-)?02\\.(\\d+)' misses these dirs.
+    // After fix: segment-based scan correctly identifies sub-index 1 and 2.
+    const phasesDir = require('path').join(tmpDir, '.planning', 'phases');
+    require('fs').mkdirSync(require('path').join(phasesDir, 'CK-02-01-foundation'), { recursive: true });
+    require('fs').mkdirSync(require('path').join(phasesDir, 'CK-02-02-migration'), { recursive: true });
+
+    const result = runGsdTools('phase next-decimal 2', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.next, '02.3', 'should compute next=3 from padded dirs 01 and 02');
+    assert.ok(output.existing.length >= 2, `should find at least 2 existing decimals, got ${JSON.stringify(output.existing)}`);
+    assert.strictEqual(output.found, true, 'base phase should be found (padded dir matches unpadded base)');
+  });
+
+  test('[D-21] unpadded-minor base phase dirs still work (05-1-foo with base 5)', () => {
+    // Unpadded-minor project: dirs named 05-1-foo, 05-2-bar
+    const phasesDir = require('path').join(tmpDir, '.planning', 'phases');
+    require('fs').mkdirSync(require('path').join(phasesDir, '05-1-first'), { recursive: true });
+    require('fs').mkdirSync(require('path').join(phasesDir, '05-2-second'), { recursive: true });
+
+    const result = runGsdTools('phase next-decimal 5', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.next, '05.3', 'should compute next=3 from unpadded-minor dirs');
+    assert.ok(output.existing.length >= 2, `should find at least 2 existing decimals`);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // phase-plan-index command
 // ─────────────────────────────────────────────────────────────────────────────
 
