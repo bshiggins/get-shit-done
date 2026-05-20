@@ -40,7 +40,13 @@ AGENT_SKILLS_PLANNER=$(gsd-sdk query agent-skills gsd-planner)
 AGENT_SKILLS_CHECKER=$(gsd-sdk query agent-skills gsd-plan-checker)
 ```
 
-Parse JSON for: `planner_model`, `checker_model`, `commit_docs`, `phase_found`, `phase_dir`, `phase_number`, `phase_name`, `has_verification`, `uat_path`.
+Parse JSON for: `planner_model`, `checker_model`, `commit_docs`, `phase_found`, `phase_dir`, `phase_number`, `phase_name`, `project_code`, `has_verification`, `uat_path`.
+
+Compute display label (D-25 — phase_number is the all-dot padded form e.g. `02.01`; flip first dot to hyphen for canonical form):
+```bash
+PHASE_LABEL=$(echo "${phase_number}" | sed 's/\./-/')
+[ -n "${project_code}" ] && PHASE_LABEL="[${project_code}] ${PHASE_LABEL}"
+```
 
 ```bash
 # MVP mode detection via the centralized phase.mvp-mode resolver.
@@ -581,7 +587,7 @@ Plans must be executable prompts.
 """,
   subagent_type="gsd-planner",
   model="{planner_model}",
-  description="Plan gap fixes for Phase {phase}"
+  description="Plan gap fixes for ${PHASE_LABEL}"
 )
 ```
 
@@ -632,7 +638,7 @@ Return one of:
 """,
   subagent_type="gsd-plan-checker",
   model="{checker_model}",
-  description="Verify Phase {phase} fix plans"
+  description="Verify ${PHASE_LABEL} fix plans"
 )
 ```
 
@@ -678,7 +684,7 @@ Do NOT replan from scratch unless issues are fundamental.
 """,
   subagent_type="gsd-planner",
   model="{planner_model}",
-  description="Revise Phase {phase} plans"
+  description="Revise ${PHASE_LABEL} plans"
 )
 ```
 

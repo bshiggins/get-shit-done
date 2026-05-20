@@ -21,7 +21,13 @@ if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 AGENT_SKILLS_AUDITOR=$(gsd-sdk query agent-skills gsd-security-auditor)
 ```
 
-Parse: `phase_dir`, `phase_number`, `phase_name`, `phase_slug`, `padded_phase`.
+Parse: `phase_dir`, `phase_number`, `phase_name`, `phase_slug`, `padded_phase`, `project_code`.
+
+Compute display label (D-25):
+```bash
+PHASE_LABEL=$(echo "${padded_phase}" | sed 's/\./-/')
+[ -n "${project_code}" ] && PHASE_LABEL="[${project_code}] ${PHASE_LABEL}"
+```
 
 ```bash
 AUDITOR_MODEL=$(gsd-sdk query resolve-model gsd-security-auditor --raw)
@@ -30,7 +36,7 @@ SECURITY_CFG=$(gsd-sdk query config-get workflow.security_enforcement --raw 2>/d
 
 If `SECURITY_CFG` is `false`: exit with "Security enforcement disabled. Enable via /gsd:settings."
 
-Display banner: `GSD > SECURE PHASE {N}: {name}`
+Display banner: `SECURE ► ${PHASE_LABEL}: {name}`
 
 ## 1. Detect Input State
 
@@ -102,7 +108,7 @@ Agent(
     "${AGENT_SKILLS_AUDITOR}",
   subagent_type="gsd-security-auditor",
   model="{AUDITOR_MODEL}",
-  description="Verify threat mitigations for Phase {N}"
+  description="Verify threat mitigations for ${PHASE_LABEL}"
 )
 ```
 
@@ -135,7 +141,7 @@ Handle return:
 **ENFORCING GATE:** If `threats_open > 0` after all options exhausted (user did not accept, not all verified closed):
 
 ```
-GSD > PHASE {N} SECURITY BLOCKED
+${PHASE_LABEL} SECURITY BLOCKED
 {K} threats open — phase advancement blocked until threats_open: 0
 ▶ Fix mitigations then re-run: /gsd:secure-phase {N}
 ▶ Or document accepted risks in SECURITY.md and re-run.
@@ -153,7 +159,7 @@ gsd-sdk query commit "docs(phase-${PHASE}): add/update security threat verificat
 
 **Secured (threats_open: 0):**
 ```
-GSD > PHASE {N} THREAT-SECURE
+${PHASE_LABEL} THREAT-SECURE
 threats_open: 0 — all threats have dispositions.
 ▶ /gsd:validate-phase {N}    validate test coverage
 ▶ /gsd:verify-work {N}       run UAT

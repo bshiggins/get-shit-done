@@ -25,7 +25,13 @@ AGENT_SKILLS_UI=$(gsd-sdk query agent-skills gsd-ui-researcher)
 AGENT_SKILLS_UI_CHECKER=$(gsd-sdk query agent-skills gsd-ui-checker)
 ```
 
-Parse JSON for: `phase_dir`, `phase_number`, `phase_name`, `phase_slug`, `padded_phase`, `has_context`, `has_research`, `commit_docs`.
+Parse JSON for: `phase_dir`, `phase_number`, `phase_name`, `phase_slug`, `padded_phase`, `project_code`, `has_context`, `has_research`, `commit_docs`.
+
+Compute display label (D-25):
+```bash
+PHASE_LABEL=$(echo "${padded_phase}" | sed 's/\./-/')
+[ -n "${project_code}" ] && PHASE_LABEL="[${project_code}] ${PHASE_LABEL}"
+```
 
 **File paths:** `state_path`, `roadmap_path`, `requirements_path`, `context_path`, `research_path`.
 
@@ -114,7 +120,7 @@ If "Update": continue to step 5.
 Display:
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- GSD ► UI DESIGN CONTRACT — PHASE {N}
+ UI DESIGN CONTRACT ► ${PHASE_LABEL}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 ◆ Spawning UI researcher...
@@ -160,7 +166,7 @@ Agent(
   prompt=ui_research_prompt,
   subagent_type="gsd-ui-researcher",
   model="{UI_RESEARCHER_MODEL}",
-  description="UI Design Contract Phase {N}"
+  description="UI Design Contract ${PHASE_LABEL}"
 )
 ```
 
@@ -213,7 +219,7 @@ Agent(
   prompt=ui_checker_prompt,
   subagent_type="gsd-ui-checker",
   model="{UI_CHECKER_MODEL}",
-  description="Verify UI-SPEC Phase {N}"
+  description="Verify UI-SPEC ${PHASE_LABEL}"
 )
 ```
 

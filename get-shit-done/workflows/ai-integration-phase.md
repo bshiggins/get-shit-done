@@ -24,7 +24,13 @@ INIT=$(gsd-sdk query init.plan-phase "$PHASE")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Parse JSON for: `phase_dir`, `phase_number`, `phase_name`, `phase_slug`, `padded_phase`, `has_context`, `has_research`, `commit_docs`.
+Parse JSON for: `phase_dir`, `phase_number`, `phase_name`, `phase_slug`, `padded_phase`, `project_code`, `has_context`, `has_research`, `commit_docs`.
+
+Compute display label (D-25):
+```bash
+PHASE_LABEL=$(echo "${padded_phase}" | sed 's/\./-/')
+[ -n "${project_code}" ] && PHASE_LABEL="[${project_code}] ${PHASE_LABEL}"
+```
 
 **File paths:** `state_path`, `roadmap_path`, `requirements_path`, `context_path`.
 
@@ -94,7 +100,7 @@ If "Update": continue to step 5.
 Display:
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- GSD ► AI DESIGN CONTRACT — PHASE {N}: {name}
+ AI DESIGN CONTRACT ► ${PHASE_LABEL}: {name}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 ◆ Step 1/4 — Framework Selection...
@@ -265,7 +271,7 @@ git commit -m "docs({phase_slug}): generate AI-SPEC.md — {primary_framework} +
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- GSD ► AI-SPEC COMPLETE — PHASE {N}: {name}
+ AI-SPEC COMPLETE ► ${PHASE_LABEL}: {name}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 ◆ Framework: {primary_framework}

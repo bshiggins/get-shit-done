@@ -66,7 +66,13 @@ INIT=$(node "$HOME/.claude/get-shit-done/bin/gsd-tools.cjs" init plan-phase "$PH
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Parse JSON for: `phase_dir`, `phase_number`, `padded_phase`, `phase_name`, `has_plans`, `plan_count`, `commit_docs`, `text_mode`, `response_language`.
+Parse JSON for: `phase_dir`, `phase_number`, `padded_phase`, `project_code`, `phase_name`, `has_plans`, `plan_count`, `commit_docs`, `text_mode`, `response_language`.
+
+Compute display label (D-25):
+```bash
+PHASE_LABEL=$(echo "${padded_phase}" | sed 's/\./-/')
+[ -n "${project_code}" ] && PHASE_LABEL="[${project_code}] ${PHASE_LABEL}"
+```
 
 **If `response_language` is set:** All user-facing output should be in `{response_language}`.
 
@@ -84,7 +90,7 @@ Display startup banner:
 
 ```text
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- GSD ► PLAN CONVERGENCE — Phase {phase_number}
+ PLAN CONVERGENCE ► ${PHASE_LABEL}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
  Reviewers: {REVIEWER_FLAGS}
@@ -101,7 +107,7 @@ Display: `◆ No plans found — spawning initial planning agent...`
 
 ```text
 Agent(
-  description="Initial planning Phase {PHASE}",
+  description="Initial planning ${PHASE_LABEL}",
   prompt="Run /gsd:plan-phase for Phase {PHASE}.
 
 Execute: Skill(skill='gsd-plan-phase', args='{PHASE} {GSD_WS}')
@@ -137,7 +143,7 @@ Display: `◆ Cycle {cycle}/{MAX_CYCLES} — spawning review agent...`
 
 ```text
 Agent(
-  description="Cross-AI review Phase {PHASE} cycle {cycle}",
+  description="Cross-AI review ${PHASE_LABEL} cycle {cycle}",
   prompt="Run /gsd:review for Phase {PHASE}.
 
 Execute: Skill(skill='gsd-review', args='--phase {PHASE} {REVIEWER_FLAGS} {GSD_WS}')
@@ -295,7 +301,7 @@ Display: `◆ Spawning replan agent with review feedback...`
 
 ```text
 Agent(
-  description="Replan Phase {PHASE} with review feedback cycle {cycle}",
+  description="Replan ${PHASE_LABEL} with review feedback cycle {cycle}",
   prompt="Run /gsd:plan-phase with --reviews for Phase {PHASE}.
 
 Execute: Skill(skill='gsd-plan-phase', args='{PHASE} --reviews --skip-research {GSD_WS}')

@@ -21,7 +21,13 @@ if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 AGENT_SKILLS_AUDITOR=$(gsd-sdk query agent-skills gsd-nyquist-auditor)
 ```
 
-Parse: `phase_dir`, `phase_number`, `phase_name`, `phase_slug`, `padded_phase`.
+Parse: `phase_dir`, `phase_number`, `phase_name`, `phase_slug`, `padded_phase`, `project_code`.
+
+Compute display label (D-25):
+```bash
+PHASE_LABEL=$(echo "${padded_phase}" | sed 's/\./-/')
+[ -n "${project_code}" ] && PHASE_LABEL="[${project_code}] ${PHASE_LABEL}"
+```
 
 ```bash
 AUDITOR_MODEL=$(gsd-sdk query resolve-model gsd-nyquist-auditor --raw)
@@ -30,7 +36,7 @@ NYQUIST_CFG=$(gsd-sdk query config-get workflow.nyquist_validation --raw)
 
 If `NYQUIST_CFG` is `false`: exit with "Nyquist validation is disabled. Enable via /gsd:settings."
 
-Display banner: `GSD > VALIDATE PHASE {N}: {name}`
+Display banner: `VALIDATE ► ${PHASE_LABEL}: {name}`
 
 ## 1. Detect Input State
 
@@ -102,7 +108,7 @@ Agent(
     "${AGENT_SKILLS_AUDITOR}",
   subagent_type="gsd-nyquist-auditor",
   model="{AUDITOR_MODEL}",
-  description="Fill validation gaps for Phase {N}"
+  description="Fill validation gaps for ${PHASE_LABEL}"
 )
 ```
 
@@ -146,14 +152,14 @@ gsd-sdk query commit "docs(phase-${PHASE}): add/update validation strategy"
 
 **Compliant:**
 ```
-GSD > PHASE {N} IS NYQUIST-COMPLIANT
+${PHASE_LABEL} IS NYQUIST-COMPLIANT
 All requirements have automated verification.
 ▶ Next: /gsd:audit-milestone ${GSD_WS}
 ```
 
 **Partial:**
 ```
-GSD > PHASE {N} VALIDATED (PARTIAL)
+${PHASE_LABEL} VALIDATED (PARTIAL)
 {M} automated, {K} manual-only.
 ▶ Retry: /gsd:validate-phase {N} ${GSD_WS}
 ```
