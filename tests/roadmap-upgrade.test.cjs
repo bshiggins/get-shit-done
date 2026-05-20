@@ -500,9 +500,9 @@ describe('detectConventionDrift', () => {
   afterEach(() => { cleanup(tmpDir); });
 
   test('[D-22] drifted repo: returns { drifted: true, summary, command }', () => {
-    // A repo with a bare-integer ROADMAP heading and legacy phase dir = drift
+    // A repo that opted into milestone-prefixed but still has legacy phase IDs = drift (D-22)
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: legacy phase IDs');
 
@@ -534,7 +534,7 @@ describe('detectConventionDrift', () => {
 
   test('[D-22] detectConventionDrift is READ-ONLY — does not mutate the repo', () => {
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: drift pre-check');
 
@@ -570,7 +570,7 @@ describe('pre-dispatch drift gate', () => {
 
   test('[D-22] drifted repo: non-recovery command is blocked with recovery command in output', () => {
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: drift for gate test');
 
@@ -587,7 +587,7 @@ describe('pre-dispatch drift gate', () => {
 
   test('[D-22] drifted repo: recovery command (roadmap upgrade) is NOT blocked', () => {
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: drift for recovery exempt test');
 
@@ -607,7 +607,7 @@ describe('pre-dispatch drift gate', () => {
 
   test('[D-22] drifted repo: recovery command (roadmap validate) is NOT blocked', () => {
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: drift for validate exempt test');
 
@@ -639,7 +639,7 @@ describe('pre-dispatch drift gate', () => {
 
   test('[D-22] drifted repo: blocked command leaves repo UNMODIFIED', () => {
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: drift repo for unmodified test');
 

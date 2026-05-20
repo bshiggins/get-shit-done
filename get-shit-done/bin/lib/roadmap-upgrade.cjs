@@ -865,14 +865,26 @@ function cmdRoadmapUpgrade(cwd, args, raw) {
 // detectConventionDrift(cwd) → { drifted: boolean, summary?: string, command?: string }
 //
 // A thin, READ-ONLY wrapper over the existing computeMigrationPlan machinery.
-// Treats a non-empty migration plan as drift. Short-circuits to { drifted: false }
-// when readPhaseIdConventionFromDisk already reports 'milestone-prefixed' AND the
-// plan is empty (mirrors the D-11 idempotence guard in cmdRoadmapUpgrade).
+// Fires ONLY when the project has OPTED IN to the milestone-prefixed convention
+// (phase_id_convention === 'milestone-prefixed') AND the migration plan is
+// non-empty — i.e. the repo has drifted after opt-in.
+//
+// When convention is NOT set (null / 'free-form' / absent), legacy phase IDs are
+// tolerated per D-09 ("strictly opt-in migration posture"). The gate must not fire
+// for repos that have never opted in — doing so would break every legacy GSD project
+// and every test fixture that uses plain `Phase N` headings without a convention flag.
 //
 // Wrapped in try/catch (T-2.01-14-02): detector errors degrade to NOT blocking
 // so a corrupt-repo condition never crashes unrelated commands.
 function detectConventionDrift(cwd) {
   try {
+    const currentConvention = readPhaseIdConventionFromDisk(cwd);
+
+    // D-09 + D-22: gate fires ONLY after opt-in. Pre-opt-in repos are tolerated.
+    if (currentConvention !== 'milestone-prefixed') {
+      return { drifted: false };
+    }
+
     const plan = computeMigrationPlan(cwd);
 
     const planIsEmpty =
@@ -884,12 +896,7 @@ function detectConventionDrift(cwd) {
       (plan.frontmatterEdits || []).length === 0 &&
       (plan.configKeyRemovals || []).length === 0;
 
-    const currentConvention = readPhaseIdConventionFromDisk(cwd);
-    if (currentConvention === 'milestone-prefixed' && planIsEmpty) {
-      return { drifted: false };
-    }
     if (planIsEmpty) {
-      // No convention flag yet but nothing to migrate (e.g. bare project with no phases)
       return { drifted: false };
     }
 

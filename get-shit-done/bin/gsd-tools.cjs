@@ -198,6 +198,7 @@ const { routePhaseCommand } = require('./lib/phase-command-router.cjs');
 const { routePhasesCommand } = require('./lib/phases-command-router.cjs');
 const { routeValidateCommand } = require('./lib/validate-command-router.cjs');
 const { routeRoadmapCommand } = require('./lib/roadmap-command-router.cjs');
+const { detectConventionDrift } = require('./lib/roadmap-upgrade.cjs');
 
 // ─── Arg parsing helpers ──────────────────────────────────────────────────────
 
@@ -422,6 +423,34 @@ async function main() {
   ]);
   if (!SKIP_ROOT_RESOLUTION.has(command)) {
     cwd = findProjectRoot(cwd);
+
+    // D-22: pre-dispatch drift gate — block + prompt on phase-ID naming drift.
+    // Recovery commands (roadmap upgrade, roadmap validate) and commands already
+    // exempted via SKIP_ROOT_RESOLUTION are never blocked. This gate is inside
+    // the SKIP_ROOT_RESOLUTION block so pure-utility commands that don't resolve
+    // a project root are automatically exempt.
+    //
+    // Exempt predicate: skip when `roadmap upgrade` or `roadmap validate`.
+    // Help/version exits already handled above (lines ~400-413).
+    const isDriftGateExempt =
+      command === 'roadmap' && (args[1] === 'upgrade' || args[1] === 'validate');
+
+    if (!isDriftGateExempt) {
+      // T-2.01-14-02: wrapped in try/catch — a detector failure must never crash
+      // an unrelated command. Degrade to NOT blocking on any exception.
+      try {
+        const drift = detectConventionDrift(cwd);
+        if (drift.drifted) {
+          const msg = [
+            drift.summary,
+            `  ${drift.command}`,
+          ].join('\n');
+          error(msg, ERROR_REASON.SDK_FAIL_FAST);
+        }
+      } catch {
+        // Detector threw — degrade gracefully (do not block)
+      }
+    }
   }
 
   // When --pick is active, intercept stdout to extract the requested field.
