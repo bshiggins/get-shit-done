@@ -72,6 +72,14 @@ function readPhaseIdConventionFromDisk(cwd) {
 // any other special chars remain prohibited.
 const VALID_PHASE_ID_RE = /^[0-9]+[A-Z]?(?:[.-][0-9]+(?:\.[0-9]+)*)?$/;
 
+// T-2.01-12-02: Explicit allowlist of deprecated top-level config.json keys.
+// Cross-checked against core.cjs CONFIG_DEFAULTS: `quick_branch_template` was
+// a top-level key in early GSD versions; it now lives nested under `git:{}` as
+// `git.quick_branch_template`. The top-level form is dead — any config.json
+// still carrying it at the top level gets it removed by the migrator.
+// Only listed keys are ever removed (no glob, no heuristics).
+const DEPRECATED_CONFIG_KEYS = new Set(['quick_branch_template']);
+
 // ROADMAP heading scanner — matches "### Phase N[-.]NN[.NN]: Name".
 // D-20 (Plan 11): TOKEN shape is `\d+[A-Z]?-\d+(?:\.\d+)*` (one-hyphen-then-dots).
 // Backwards-tolerant: also accepts the legacy all-dot `\d+[A-Z]?(?:\.\d+)*` shape.
@@ -320,6 +328,164 @@ function computeCrossRefBulkRewrites(cwd, paddingRenames) {
   return rewrites;
 }
 
+// ─── Block 1 migrator features (D-23) ───────────────────────────────────
+
+// Walk .planning/phases/ for PLAN.md files and return frontmatter-edit actions
+// for any that lack a `wave:` key.
+//
+// Returns array of { file, key, value } where:
+//   - `file` is relative to .planning/ (e.g. 'phases/CK-02-01-foo/02-01-01-PLAN.md')
+//   - `key` is 'wave'
+//   - `value` is 1 (default per CAREKIT-DOGFOOD-FINDINGS.md dogfood rule)
+//
+// Idempotent: plans already carrying `wave:` are skipped.
+// T-2.01-12-03: every retrofit appears in dry-run preview (via computeMigrationPlan).
+function computeFrontmatterEdits(cwd) {
+  const phasesDir = path.join(cwd, '.planning', 'phases');
+  if (!fs.existsSync(phasesDir)) return [];
+  const edits = [];
+  let phaseDirs;
+  try { phaseDirs = fs.readdirSync(phasesDir, { withFileTypes: true }); } catch { return edits; }
+  for (const entry of phaseDirs) {
+    if (!entry.isDirectory()) continue;
+    const phaseDir = path.join(phasesDir, entry.name);
+    let files;
+    try { files = fs.readdirSync(phaseDir); } catch { continue; }
+    for (const fname of files) {
+      if (!fname.endsWith('-PLAN.md') && !fname.match(/PLAN\.md$/i)) continue;
+      const abs = path.join(phaseDir, fname);
+      let src;
+      try { src = fs.readFileSync(abs, 'utf8'); } catch { continue; }
+      // Only process files with YAML frontmatter (starts with ---)
+      if (!src.startsWith('---')) continue;
+      // Already has wave: — skip (idempotent)
+      const fmEnd = src.indexOf('---', 3);
+      if (fmEnd < 0) continue;
+      const frontmatter = src.slice(0, fmEnd + 3);
+      if (/^wave\s*:/m.test(frontmatter)) continue;
+      // Record the retrofit
+      const rel = path.join('phases', entry.name, fname);
+      edits.push({ file: rel, key: 'wave', value: 1 });
+    }
+  }
+  return edits;
+}
+
+// Read config.json and return list of deprecated top-level keys present.
+// Returns [] if config is absent or has no deprecated keys (idempotent).
+// T-2.01-12-02: only keys in DEPRECATED_CONFIG_KEYS are ever reported.
+function computeConfigKeyRemovals(cwd) {
+  const p = path.join(cwd, '.planning', 'config.json');
+  if (!fs.existsSync(p)) return [];
+  let obj;
+  try { obj = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return []; }
+  return Array.from(DEPRECATED_CONFIG_KEYS).filter(k => Object.prototype.hasOwnProperty.call(obj, k));
+}
+
+// For each phase dir, find PLAN/SUMMARY pairs where the SUMMARY is missing the
+// PLAN's slug (orphan SUMMARY). Returns internal-file-rename actions to give
+// the SUMMARY the PLAN's slug.
+//
+// Pairing key: strip trailing slug from basename, match on `<phase>-<NN>` prefix
+// (the part before the first capital-or-hyphen-slug segment).
+//
+// Algorithm: for each phase dir:
+//   1. Group files by their slug-stripped plan ID (phase-NN).
+//   2. For each group that has exactly one PLAN and one SUMMARY:
+//      a. If SUMMARY's slug already matches PLAN's slug → skip (idempotent).
+//      b. If SUMMARY has no slug (orphan) → emit rename: give SUMMARY the PLAN's slug.
+//   3. SUMMARYs with no matching PLAN → left untouched (Finding #6 deferred).
+//
+// T-2.01-12-01: rename source/dest both derived from fs.readdirSync basenames;
+// no path separators introduced; phaseDir is validated via parsePhaseDirName.
+function computeOrphanSummaryRenames(cwd) {
+  const phasesDir = path.join(cwd, '.planning', 'phases');
+  if (!fs.existsSync(phasesDir)) return [];
+  const renames = [];
+  let phaseDirs;
+  try { phaseDirs = fs.readdirSync(phasesDir, { withFileTypes: true }); } catch { return renames; }
+
+  for (const entry of phaseDirs) {
+    if (!entry.isDirectory()) continue;
+    const phaseDir = path.join(phasesDir, entry.name);
+    let files;
+    try { files = fs.readdirSync(phaseDir); } catch { continue; }
+
+    // Group by canonical plan ID (slug stripped).
+    // extractCanonicalPlanId logic (core.cjs:779): split on '-', find two adjacent
+    // numeric tokens, return '<tok1>-<tok2>'. Replicated here to avoid coupling.
+    const byId = new Map(); // canonicalId → { plan: fname|null, summary: fname|null }
+    for (const fname of files) {
+      const isPlan = /-PLAN\.md$/i.test(fname);
+      const isSummary = /-SUMMARY\.md$/i.test(fname);
+      if (!isPlan && !isSummary) continue;
+      const base = fname.replace(/-PLAN\.md$/i, '').replace(/-SUMMARY\.md$/i, '');
+      const parts = base.split('-').filter(Boolean);
+      const tokenRe = /^\d+[A-Za-z]?(?:[.-]\d+)*$/;
+      const phaseIdx = parts.findIndex(p => tokenRe.test(p));
+      if (phaseIdx < 0 || phaseIdx + 1 >= parts.length || !tokenRe.test(parts[phaseIdx + 1])) continue;
+      const canonId = `${parts[phaseIdx]}-${parts[phaseIdx + 1]}`;
+      // Extract slug: everything after the two numeric tokens, joined with '-'
+      const slug = parts.slice(phaseIdx + 2).join('-');
+      if (!byId.has(canonId)) byId.set(canonId, { plan: null, summary: null, planSlug: '', summarySlug: '' });
+      const g = byId.get(canonId);
+      if (isPlan) { g.plan = fname; g.planSlug = slug; }
+      if (isSummary) { g.summary = fname; g.summarySlug = slug; }
+    }
+
+    for (const [, g] of byId.entries()) {
+      // Only rename when we have both PLAN and SUMMARY and slugs differ
+      if (!g.plan || !g.summary) continue;
+      if (g.planSlug === g.summarySlug) continue; // already matching (idempotent)
+      // Build new SUMMARY name: swap slug from summarySlug to planSlug
+      const summaryBase = g.summary.replace(/-SUMMARY\.md$/i, '');
+      const parts = summaryBase.split('-');
+      const tokenRe = /^\d+[A-Za-z]?(?:[.-]\d+)*$/;
+      const phaseIdx = parts.findIndex(p => tokenRe.test(p));
+      if (phaseIdx < 0 || phaseIdx + 1 >= parts.length) continue;
+      const prefix = parts.slice(0, phaseIdx + 2).join('-');
+      const newSummaryName = g.planSlug
+        ? `${prefix}-${g.planSlug}-SUMMARY.md`
+        : `${prefix}-SUMMARY.md`;
+      if (newSummaryName === g.summary) continue;
+      renames.push({ phaseDir: entry.name, from: g.summary, to: newSummaryName });
+    }
+  }
+  return renames;
+}
+
+// Apply wave frontmatter edits: insert `wave: N` into each targeted PLAN.md.
+// Inserts the key as the last line of the frontmatter block (before closing ---).
+// Idempotent by design — computeFrontmatterEdits already skips plans with wave:.
+function applyFrontmatterEdits(cwd, edits) {
+  const planningRoot = path.join(cwd, '.planning');
+  for (const edit of edits) {
+    const abs = path.join(planningRoot, edit.file);
+    let src;
+    try { src = fs.readFileSync(abs, 'utf8'); } catch { continue; }
+    if (!src.startsWith('---')) continue;
+    const fmEnd = src.indexOf('---', 3);
+    if (fmEnd < 0) continue;
+    if (/^wave\s*:/m.test(src.slice(0, fmEnd + 3))) continue; // double-check idempotence
+    // Insert `wave: N` before the closing `---`
+    const before = src.slice(0, fmEnd);
+    const after = src.slice(fmEnd);
+    const newSrc = `${before}${edit.key}: ${edit.value}\n${after}`;
+    fs.writeFileSync(abs, newSrc);
+  }
+}
+
+// Remove deprecated keys from config.json.
+function applyConfigKeyRemovals(cwd, keys) {
+  if (keys.length === 0) return;
+  const p = path.join(cwd, '.planning', 'config.json');
+  if (!fs.existsSync(p)) return;
+  let obj;
+  try { obj = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return; }
+  for (const k of keys) delete obj[k];
+  fs.writeFileSync(p, JSON.stringify(obj, null, 2) + '\n');
+}
+
 // ─── Dry-run plan computation ────────────────────────────────────────────
 
 function readRoadmap(cwd) {
@@ -345,6 +511,9 @@ function computeMigrationPlan(cwd) {
   const internalFileRenames = [];   // NEW (Phase 2.01 Finding #2): rename plan/summary/etc.
                                     // files inside padded dirs to use canonical prefix.
   const crossRefBulkRewrites = [];  // NEW: full-file content rewrites for padded dir cross-refs.
+  // Block 1 (D-23, Plan 12): wave retrofit, deprecated config key removal, orphan SUMMARY pairing.
+  const frontmatterEdits = computeFrontmatterEdits(cwd);
+  const configKeyRemovals = computeConfigKeyRemovals(cwd);
 
   // Collect rename plan from ROADMAP headings (source of truth per D-06).
   // The heading drives the new sub-index ".1" assignment; phase dirs are
@@ -432,7 +601,22 @@ function computeMigrationPlan(cwd) {
   const bulkRewrites = computeCrossRefBulkRewrites(cwd, paddingRenames);
   for (const r of bulkRewrites) crossRefBulkRewrites.push(r);
 
-  return { dirsToRename, roadmapEdits, crossRefRewrites, internalFileRenames, crossRefBulkRewrites };
+  // Block 1 (D-23): orphan SUMMARY slug-matching. Appended to internalFileRenames
+  // so they are applied at applyMigration step 2 (after content rewrites, before
+  // dir renames) — consistent with existing internal-file-rename ordering.
+  const orphanRenames = computeOrphanSummaryRenames(cwd);
+  for (const r of orphanRenames) internalFileRenames.push(r);
+
+  return {
+    dirsToRename,
+    roadmapEdits,
+    crossRefRewrites,
+    internalFileRenames,
+    crossRefBulkRewrites,
+    // Block 1 additions (D-23, Plan 12):
+    frontmatterEdits,
+    configKeyRemovals,
+  };
 }
 
 // ─── Apply phase: mutation primitives ────────────────────────────────────
@@ -554,6 +738,11 @@ function applyMigration(cwd, plan) {
       fs.writeFileSync(abs, r.newContent);
     }
   }
+  // Block 1 (D-23): wave frontmatter retrofit — also step 1 (content rewrites
+  // before any renames). Writes `wave: N` into PLAN.md frontmatter.
+  if (plan.frontmatterEdits && plan.frontmatterEdits.length > 0) {
+    applyFrontmatterEdits(cwd, plan.frontmatterEdits);
+  }
 
   // 2. Internal file renames (under OLD dir paths, after content rewrites).
   if (plan.internalFileRenames && plan.internalFileRenames.length > 0) {
@@ -575,8 +764,11 @@ function applyMigration(cwd, plan) {
   writeRoadmapEdits(cwd, plan.roadmapEdits);
   writeCrossRefRewrites(cwd, plan.crossRefRewrites);
 
-  // 5. Config flag.
+  // 5. Config flag + Block 1 deprecated-key removal.
   writeConfigFlag(cwd, 'phase_id_convention', 'milestone-prefixed');
+  if (plan.configKeyRemovals && plan.configKeyRemovals.length > 0) {
+    applyConfigKeyRemovals(cwd, plan.configKeyRemovals);
+  }
 
   // 6. Stage all mutations so a subsequent `git reset --hard <sentinel>`
   //    reverts them cleanly.
@@ -611,7 +803,9 @@ function cmdRoadmapUpgrade(cwd, args, raw) {
     plan.roadmapEdits.length === 0 &&
     plan.crossRefRewrites.length === 0 &&
     (plan.internalFileRenames || []).length === 0 &&
-    (plan.crossRefBulkRewrites || []).length === 0;
+    (plan.crossRefBulkRewrites || []).length === 0 &&
+    (plan.frontmatterEdits || []).length === 0 &&
+    (plan.configKeyRemovals || []).length === 0;
 
   // D-11 idempotence guard: only short-circuit when convention is already
   // set AND there's nothing left to migrate.
@@ -682,4 +876,9 @@ module.exports = {
   detectPaddingDrift,
   computeInternalFileRenames,
   computeCrossRefBulkRewrites,
+  // Block 1 (D-23, Plan 12):
+  computeFrontmatterEdits,
+  computeConfigKeyRemovals,
+  computeOrphanSummaryRenames,
+  DEPRECATED_CONFIG_KEYS,
 };

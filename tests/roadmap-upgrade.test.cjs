@@ -323,19 +323,28 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
   });
 
   test('[D-23] wave retrofit: PLAN.md that already has wave: is untouched (idempotent)', () => {
-    // RED: a plan with wave: 2 must not be modified by the migrator.
+    // A plan with wave: 2 must not be modified by the migrator.
+    // When all plans already have wave: and no other migration is needed, the
+    // migrator may return alreadyMigrated:true (planIsEmpty path) OR dryRun:true
+    // with empty frontmatterEdits. Both are correct — accept either.
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
     writeConfig(tmpDir, { project_code: 'TEST', phase_id_convention: 'milestone-prefixed' });
     writePlanMd(tmpDir, 'TEST-02-01-foo', '02-01-01-PLAN.md', { wave: 2 });
     gitCommit(tmpDir, 'fixture: plan with wave already present');
 
     const result = runUpgrade(tmpDir);
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
     const json = parseJson(result);
-    assert.equal(json.dryRun, true);
-    // No retrofit needed — frontmatterEdits should be empty or absent
-    const edits = json.preview.frontmatterEdits || [];
-    const waveEdits = edits.filter(e => e.key === 'wave');
-    assert.equal(waveEdits.length, 0, 'plans with existing wave: must not appear in frontmatterEdits');
+    assert.equal(json.success, true);
+    // Either alreadyMigrated (nothing to do) or dryRun with empty wave edits
+    if (json.alreadyMigrated) {
+      // OK — planIsEmpty short-circuit, wave retrofit not needed
+    } else {
+      assert.equal(json.dryRun, true);
+      const edits = (json.preview && json.preview.frontmatterEdits) || [];
+      const waveEdits = edits.filter(e => e.key === 'wave');
+      assert.equal(waveEdits.length, 0, 'plans with existing wave: must not appear in frontmatterEdits');
+    }
   });
 
   test('[D-23] deprecated config-key removal: quick_branch_template removed on --apply', () => {
@@ -374,18 +383,25 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
   });
 
   test('[D-23] deprecated config-key removal: config without deprecated keys is untouched', () => {
-    // RED: a config.json that does not contain quick_branch_template should
-    // have no configKeyRemovals in the plan.
+    // A config.json without quick_branch_template should have no configKeyRemovals.
+    // When convention is already set and nothing else needs migrating, the migrator
+    // returns alreadyMigrated:true (planIsEmpty). Both paths are correct.
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
     writeConfig(tmpDir, { project_code: 'TEST', phase_id_convention: 'milestone-prefixed' });
     mkPhaseDir(tmpDir, 'TEST-02-01-foo');
     gitCommit(tmpDir, 'fixture: clean config');
 
     const result = runUpgrade(tmpDir);
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
     const json = parseJson(result);
-    assert.equal(json.dryRun, true);
-    const removals = json.preview.configKeyRemovals || [];
-    assert.equal(removals.length, 0, 'configKeyRemovals must be empty when no deprecated keys present');
+    assert.equal(json.success, true);
+    if (json.alreadyMigrated) {
+      // OK — planIsEmpty short-circuit, no deprecated keys found
+    } else {
+      assert.equal(json.dryRun, true);
+      const removals = (json.preview && json.preview.configKeyRemovals) || [];
+      assert.equal(removals.length, 0, 'configKeyRemovals must be empty when no deprecated keys present');
+    }
   });
 
   // ─── Task 2 (GSD-02.01-12): Orphan SUMMARY slug matching ─────────────────
