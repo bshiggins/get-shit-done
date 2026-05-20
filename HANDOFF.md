@@ -35,12 +35,19 @@ All 24 commits stay on the branch as intermediate history. Suite was green at pi
 
 ### ⚠️ OPEN — settle FIRST before re-tooling: on-disk encoding
 
-Paths can't hold brackets, so the `[project.milestone]` part needs an on-disk encoding. Two candidates:
+Empirical correction: **brackets ARE filesystem-legal** (created `[CK.02] 02.02-slug/` fine; the SDK discovers phases by literal `readdir` + `join` + string/regex filtering, NOT by building globs from IDs — verified across `sdk/src/query/*`). The handoff's earlier "paths can't hold brackets" was wrong. Real cost of brackets-on-disk = a *distributed, permanent* escaping tax (glob character-class + space-splitting) across every bash hook/script/`git`/external-globber (`todo` CLI, `fast-glob` in skills) in GSD **and downstream projects** — vs. the *small, centralized* cost of a translation layer (2 sites). Decided against brackets-on-disk on that asymmetry.
 
-- **Option A — milestone-grouped folders:** `.planning/phases/CK.02/02.02-slug/`. Cleanest namespace; mirrors the existing `.planning/milestones/v*-phases/` archive shape. **But** breaks GSD's deep assumption that phase dirs are flat siblings under `phases/` (SDK globs `phases/*`, the migrator, discovery all assume flat) → large SDK change.
-- **Option B — inline `project.milestone` prefix (RECOMMENDED):** `CK.02-02.02-slug/`. Stays flat. **Tiny delta from today's D-20 form** — only the project↔milestone joiner changes (`CK-02` → `CK.02`). Critically, the **file** name then omits the milestone (it's in the dir prefix): a subphase plan is `02.02-00-PLAN.md` = phase.subphase-plan = dots + one hyphen → **the plan collision dissolves on disk too**, no marker. (Note the cosmetic double-number: `CK.02-02.02` = project.milestone `CK.02`, phase `02`, subphase... parseable, anchored by the `[A-Z]+\.\d+` prefix.)
+**LOCKED grammar (Brandon, 2026-05-20):**
+- **Display / human-canonical:** `[CK.02] 02.02-00` = `[{project}.{milestone}] {phase}.{subphase}-{plan}`.
+- **On disk (Option B, no brackets):** dir `CK.02-02.02-slug/`, file `02.02-00-PLAN.md`. Flat siblings under `phases/` (no SDK structural change). File omits the milestone (in the dir prefix) → plan collision dissolves on disk, no marker.
+- **Subphases OPTIONAL:** phase path `\d+(\.\d+)?` — bare `[CK.02] 02-00` / `CK.02-02-slug/` legal; subphase `[CK.02] 02.02-00` / `CK.02-02.02-slug/` legal. The optional-segment branch stays in every tool.
+- **Translation layer (2 sites only):** migrator EMIT (`[CK.02]` → `CK.02-` prefix) + display RENDER (`CK.02-` → `[CK.02] `). Trivial pure regex.
 
-**Migration must handle THREE input forms:** legacy dot (`CK-02.02`), today's milestone-prefixed (`CK-02-02.01`), and the new bracket-on-disk target. Idempotence + dirty-tree guard (D-11/D-12) carry over.
+**✅ Depth RESOLVED (false alarm).** Live carekit dirs are `CK-MM.PP[.SS]` where the leading number is the **milestone** (`02`=v2.0, `999`=backlog). The "3-level" `CK-02.02.01` = milestone.phase.subphase; lifting milestone to `[CK.02]` leaves `phase.subphase` = exactly 2 numbers → fits the locked `\d+(\.\d+)?` regex. `ls` confirms nothing has 4 numbers. No regex widening, no level-dropping. Migration transform: `CK-MM.PP[.SS]` → `CK.MM-PP[.SS]` (project-joiner `-`→`.`, milestone-joiner `.`→`-`; phase/subphase dots untouched).
+
+**✅ Subphases RESOLVED — KEPT (optional), migrator stays format-only.** The carekit subphases (`02.02.01`, `02.04.01..04`) were misuse: a new milestone landed on already-numbered phases and they subphased instead of renumbering. The bracket model removes that *driver* (milestone lifts out, phases renumber freely within a milestone) — so subphases stay in the grammar for genuine decomposition. Removing them is a breaking data-model change to shared infra to fix a carekit-local slip; not justified. **Hard line:** the migrator does **format-only, structure-preserving** translation (`CK-02.02.01` → `CK.02-02.01`). Re-interpreting a misused subphase as a phase (flatten/renumber) is a **separate, deliberate taxonomy cleanup** Brandon drives — NOT baked into the migrator (it would make the migrator non-mechanical and able to mangle cross-refs).
+
+**Migration must handle THREE input forms:** legacy dot (`CK-02.02`), today's milestone-prefixed (`CK-02-02.01`), and the new Option-B target. Idempotence + dirty-tree guard (D-11/D-12) carry over.
 
 ### Next session — re-architecture plan
 
