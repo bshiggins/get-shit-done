@@ -599,11 +599,17 @@ function cmdValidateConsistency(cwd, raw) {
     }
   }
 
-  // Check: sequential phase numbers (integers only, skip in custom naming mode)
+  // Check: sequential phase numbers (integers only, skip in custom naming mode).
+  // D-20 (Plan 11): skip milestone-prefixed phase IDs (one-hyphen form like `2-01`)
+  // — the hyphen is part of the phase ID token, not a separator between the phase
+  // integer and the slug. These IDs are not simple integers and must not be parsed
+  // with parseInt (which would truncate at the hyphen, giving the same integer for
+  // all sub-phases, e.g. '2-01', '2-02', '2-03' all → 2, falsely triggering gaps).
+  // Also skip all-dot decimal phase IDs (unchanged from original behavior).
   const config = loadConfig(cwd);
   if (config.phase_naming !== 'custom') {
     const integerPhases = [...diskPhases]
-      .filter(p => !p.includes('.'))
+      .filter(p => !p.includes('.') && !p.includes('-'))
       .map(p => parseInt(p, 10))
       .sort((a, b) => a - b);
 
