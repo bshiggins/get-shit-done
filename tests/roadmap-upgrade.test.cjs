@@ -491,3 +491,72 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     assert.ok(fs.existsSync(path.join(dir, 'TEST-02-01-foo-SUMMARY.md')), 'rollup SUMMARY must not be renamed');
   });
 });
+
+// ─── Task 1 (GSD-02.01-14): detectConventionDrift predicate ──────────────
+
+describe('detectConventionDrift', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  test('[D-22] drifted repo: returns { drifted: true, summary, command }', () => {
+    // A repo with a bare-integer ROADMAP heading and legacy phase dir = drift
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: legacy phase IDs');
+
+    const { detectConventionDrift } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
+    assert.equal(typeof detectConventionDrift, 'function', 'detectConventionDrift must be exported');
+
+    const result = detectConventionDrift(tmpDir);
+    assert.equal(result.drifted, true, 'drifted repo should return drifted: true');
+    assert.ok(typeof result.summary === 'string' && result.summary.length > 0, 'summary must be a non-empty string');
+    assert.ok(
+      result.command === 'gsd-tools roadmap upgrade --convention milestone-prefixed',
+      `command must be exact recovery invocation, got: ${result.command}`
+    );
+  });
+
+  test('[D-22] canonical repo: returns { drifted: false }', () => {
+    // A repo already on milestone-prefixed convention with no migration work needed
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
+    mkPhaseDir(tmpDir, 'GSD-02-01-foo');
+    gitCommit(tmpDir, 'fixture: already canonical');
+
+    const { detectConventionDrift } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
+    const result = detectConventionDrift(tmpDir);
+    assert.equal(result.drifted, false, 'canonical repo should return drifted: false');
+    assert.ok(!result.summary, 'canonical repo should not include summary');
+    assert.ok(!result.command, 'canonical repo should not include command');
+  });
+
+  test('[D-22] detectConventionDrift is READ-ONLY — does not mutate the repo', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: drift pre-check');
+
+    const roadmapBefore = fs.readFileSync(
+      path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8'
+    );
+    const dirsBefore = fs.readdirSync(path.join(tmpDir, '.planning', 'phases'));
+
+    const { detectConventionDrift } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
+    detectConventionDrift(tmpDir);
+
+    // Repo unchanged after detection
+    const roadmapAfter = fs.readFileSync(
+      path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8'
+    );
+    const dirsAfter = fs.readdirSync(path.join(tmpDir, '.planning', 'phases'));
+    assert.deepEqual(dirsAfter.sort(), dirsBefore.sort(), 'no dirs should change after detectConventionDrift');
+    assert.equal(roadmapAfter, roadmapBefore, 'ROADMAP.md must not change after detectConventionDrift');
+
+    // git working tree still clean
+    const { execSync } = require('child_process');
+    const status = execSync('git status --porcelain', { cwd: tmpDir, encoding: 'utf8' }).trim();
+    assert.equal(status, '', 'git working tree must be clean after detectConventionDrift');
+  });
+});
