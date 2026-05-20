@@ -504,12 +504,85 @@ export function extractPhaseToken(dirName: string): string {
   return dirName;
 }
 
+// ─── parsePhaseSegments ─────────────────────────────────────────────────────
+
+/**
+ * Parse a phase token string into its constituent integer segments for
+ * numeric-tolerant comparison (D-21).
+ *
+ * Strips optional project_code prefix, then parses:
+ *   - top integer (required)
+ *   - optional letter suffix (e.g. '12A')
+ *   - trailing segments split on BOTH '-' and '.' (D-20: first boundary is a
+ *     hyphen, deeper boundaries are dots — but [-. ] are equivalent segment
+ *     delimiters for equality purposes)
+ *
+ * Examples:
+ *   '02-03'     → { milestoneInt: 2, letter: '', segments: [3] }
+ *   '02-3'      → { milestoneInt: 2, letter: '', segments: [3] }
+ *   '02-04.03'  → { milestoneInt: 2, letter: '', segments: [4, 3] }
+ *   '02-4.3'    → { milestoneInt: 2, letter: '', segments: [4, 3] }
+ *   '05-1'      → { milestoneInt: 5, letter: '', segments: [1] }
+ *   '12A-01'    → { milestoneInt: 12, letter: 'A', segments: [1] }
+ *
+ * Returns `null` for non-numeric custom IDs (fallback to string compare).
+ *
+ * Reuses comparePhaseNum's segment-parse approach — do NOT invent a second parser.
+ */
+function parsePhaseSegments(
+  token: string,
+): { milestoneInt: number; letter: string; segments: number[] } | null {
+  // Strip optional project_code prefix (e.g. 'CK-02-03' → '02-03')
+  const stripped = token.replace(/^[A-Z]{1,6}-(?=\d)/i, '');
+  // Match: leading integer, optional letter, then tail of [-.\d] segments
+  const m = stripped.match(/^(\d+)([A-Z])?((?:[-.]\d+)*)$/i);
+  if (!m) return null;
+  const milestoneInt = parseInt(m[1]!, 10);
+  const letter = (m[2] ?? '').toUpperCase();
+  const tailStr = m[3] ?? '';
+  const segments = tailStr
+    ? tailStr.slice(1).split(/[-.]/).map(s => parseInt(s, 10))
+    : [];
+  return { milestoneInt, letter, segments };
+}
+
+/**
+ * Numeric-segment-tolerant equality for two phase tokens (D-21).
+ *
+ * Compares component-wise: equal milestoneInt, equal letter, equal segment
+ * count, and equal integer value per segment. This reconciles padded dirs
+ * against unpadded computed phases: `02-03` ≡ `02-3` ≡ `2-3`.
+ *
+ * Falls back to case-insensitive string comparison for non-numeric custom IDs.
+ */
+function numericTokensEqual(a: string, b: string): boolean {
+  const pa = parsePhaseSegments(a);
+  const pb = parsePhaseSegments(b);
+  // Non-numeric custom ID: fall back to string comparison
+  if (!pa || !pb) return a.toUpperCase() === b.toUpperCase();
+  if (pa.milestoneInt !== pb.milestoneInt) return false;
+  if (pa.letter !== pb.letter) return false;
+  if (pa.segments.length !== pb.segments.length) return false;
+  for (let i = 0; i < pa.segments.length; i++) {
+    if (pa.segments[i] !== pb.segments[i]) return false;
+  }
+  return true;
+}
+
 // ─── phaseTokenMatches ──────────────────────────────────────────────────────
 
 /**
- * Check if a directory name's phase token matches the normalized phase exactly.
+ * Check if a directory name's phase token matches the normalized phase.
  *
- * Case-insensitive comparison for the token portion.
+ * **D-21 (Plan 13): Numeric-segment-tolerant comparison.**
+ * Parses both the extracted dir token and the normalized phase into integer
+ * segments (splitting on both `-` and `.` per the D-20 one-hyphen-then-dots
+ * form) and compares component-wise. This reconciles padded dirs against
+ * unpadded computed phases: `CK-02-03-slug` matches `02-3`, and
+ * `CK-02-04.03-slug` matches `02-4.3`.
+ *
+ * Falls back to case-insensitive string comparison for non-numeric custom IDs
+ * (e.g. `PROJ-42`).
  *
  * @param dirName - Directory name to check
  * @param normalized - Normalized phase name to match against
@@ -517,12 +590,13 @@ export function extractPhaseToken(dirName: string): string {
  */
 export function phaseTokenMatches(dirName: string, normalized: string): boolean {
   const token = extractPhaseToken(dirName);
-  if (token.toUpperCase() === normalized.toUpperCase()) return true;
-  // Strip optional project_code prefix from dir and retry
+  if (numericTokensEqual(token, normalized)) return true;
+  // Strip optional project_code prefix from dir and retry (backwards-compat
+  // path for legacy dirs where extractPhaseToken returned the prefixed form)
   const stripped = dirName.replace(/^[A-Z]{1,6}-(?=\d)/i, '');
   if (stripped !== dirName) {
     const strippedToken = extractPhaseToken(stripped);
-    if (strippedToken.toUpperCase() === normalized.toUpperCase()) return true;
+    if (numericTokensEqual(strippedToken, normalized)) return true;
   }
   return false;
 }
