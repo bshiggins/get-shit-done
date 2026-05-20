@@ -860,6 +860,72 @@ function cmdRoadmapUpgrade(cwd, args, raw) {
   }
 }
 
+// ─── D-22: Convention drift predicate ────────────────────────────────────
+//
+// detectConventionDrift(cwd) → { drifted: boolean, summary?: string, command?: string }
+//
+// A thin, READ-ONLY wrapper over the existing computeMigrationPlan machinery.
+// Treats a non-empty migration plan as drift. Short-circuits to { drifted: false }
+// when readPhaseIdConventionFromDisk already reports 'milestone-prefixed' AND the
+// plan is empty (mirrors the D-11 idempotence guard in cmdRoadmapUpgrade).
+//
+// Wrapped in try/catch (T-2.01-14-02): detector errors degrade to NOT blocking
+// so a corrupt-repo condition never crashes unrelated commands.
+function detectConventionDrift(cwd) {
+  try {
+    const plan = computeMigrationPlan(cwd);
+
+    const planIsEmpty =
+      plan.dirsToRename.length === 0 &&
+      plan.roadmapEdits.length === 0 &&
+      plan.crossRefRewrites.length === 0 &&
+      (plan.internalFileRenames || []).length === 0 &&
+      (plan.crossRefBulkRewrites || []).length === 0 &&
+      (plan.frontmatterEdits || []).length === 0 &&
+      (plan.configKeyRemovals || []).length === 0;
+
+    const currentConvention = readPhaseIdConventionFromDisk(cwd);
+    if (currentConvention === 'milestone-prefixed' && planIsEmpty) {
+      return { drifted: false };
+    }
+    if (planIsEmpty) {
+      // No convention flag yet but nothing to migrate (e.g. bare project with no phases)
+      return { drifted: false };
+    }
+
+    // Build compact summary (counts per bucket)
+    const lines = [];
+    if (plan.dirsToRename.length > 0)
+      lines.push(`  - ${plan.dirsToRename.length} phase dir(s) to rename`);
+    if (plan.roadmapEdits.length > 0)
+      lines.push(`  - ${plan.roadmapEdits.length} ROADMAP heading(s) to update`);
+    if (plan.crossRefRewrites.length > 0)
+      lines.push(`  - ${plan.crossRefRewrites.length} cross-ref rewrite(s)`);
+    if ((plan.internalFileRenames || []).length > 0)
+      lines.push(`  - ${plan.internalFileRenames.length} internal file rename(s)`);
+    if ((plan.frontmatterEdits || []).length > 0)
+      lines.push(`  - ${plan.frontmatterEdits.length} PLAN.md frontmatter edit(s) (wave retrofit)`);
+    if ((plan.configKeyRemovals || []).length > 0)
+      lines.push(`  - ${plan.configKeyRemovals.length} deprecated config key(s) to remove`);
+
+    const summary = [
+      'Phase ID naming drift detected:',
+      ...lines,
+      '',
+      'Run this to migrate (dry-run by default; add --apply to commit):',
+    ].join('\n');
+
+    return {
+      drifted: true,
+      summary,
+      command: 'gsd-tools roadmap upgrade --convention milestone-prefixed',
+    };
+  } catch {
+    // T-2.01-14-02: detector errors degrade to NOT blocking
+    return { drifted: false };
+  }
+}
+
 module.exports = {
   cmdRoadmapUpgrade,
   // Exported for unit tests + downstream tooling
@@ -881,4 +947,6 @@ module.exports = {
   computeConfigKeyRemovals,
   computeOrphanSummaryRenames,
   DEPRECATED_CONFIG_KEYS,
+  // D-22 (Plan 14): auto-trigger drift predicate
+  detectConventionDrift,
 };
