@@ -33,6 +33,7 @@ const {
   getMilestoneFromPhaseId,
   getPhaseDirFromPhaseId,
   extractPhaseToken,
+  getPhaseDisplayLabel,
 } = require('../get-shit-done/bin/lib/helpers.generated.cjs');
 
 // ─── SENTINEL_RANGES ────────────────────────────────────────────────────────
@@ -252,5 +253,43 @@ describe('phaseTokenMatches (D-21: numeric-segment-tolerant)', () => {
   test('padding-only difference must NOT create false match on different value: 02-3 != 02-30', () => {
     assert.equal(phaseTokenMatches('02-03-foo', '02-30'), false,
       'SECURITY: 02-3 segments [2,3] must NOT match 02-30 segments [2,30]');
+  });
+});
+
+// ─── getPhaseDisplayLabel (D-25) ──────────────────────────────────────────────
+
+describe('getPhaseDisplayLabel', () => {
+  test('[D-25] basic: project code + simple phase ID → bracketed label', () => {
+    assert.equal(getPhaseDisplayLabel('2-1', 'GSD'), '[GSD] 02-01');
+  });
+
+  test('[D-25] deep-decomp: 2.4.3 → one-hyphen-then-dots canonical form', () => {
+    assert.equal(getPhaseDisplayLabel('2.4.3', 'CK'), '[CK] 02-04.03');
+  });
+
+  test('[D-25] empty projectCode → no bracket prefix, canonical id only', () => {
+    assert.equal(getPhaseDisplayLabel('2-01', ''), '02-01');
+  });
+
+  test('[D-25] omitted projectCode → no bracket prefix', () => {
+    assert.equal(getPhaseDisplayLabel('2-01'), '02-01');
+  });
+
+  test('[D-25] result NEVER contains the literal word "Phase"', () => {
+    const result = getPhaseDisplayLabel('2-1', 'GSD');
+    assert.ok(!result.includes('Phase'), `Expected no "Phase" in "${result}"`);
+  });
+
+  test('[D-25] result NEVER contains the literal word "Phase" when no project code', () => {
+    const result = getPhaseDisplayLabel('3.2.1');
+    assert.ok(!result.includes('Phase'), `Expected no "Phase" in "${result}"`);
+  });
+
+  test('[D-25] legacy all-dot input is tolerated (backwards-compat)', () => {
+    assert.equal(getPhaseDisplayLabel('2.01', 'GSD'), '[GSD] 02-01');
+  });
+
+  test('[D-25] padded input accepted: 02-01 → same canonical form', () => {
+    assert.equal(getPhaseDisplayLabel('02-01', 'GSD'), '[GSD] 02-01');
   });
 });
