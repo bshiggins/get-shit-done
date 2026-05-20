@@ -195,3 +195,62 @@ describe('getPhaseDirFromPhaseId', () => {
     assert.equal(getPhaseDirFromPhaseId('2.01', null), '02-01');
   });
 });
+
+// ─── phaseTokenMatches (D-21) ───────────────────────────────────────────────
+//
+// These tests cover the numeric-segment-tolerant comparison introduced in
+// Plan 13 to fix the ROOT CAUSE of the duplicate-dir symptom.
+//
+// The bug: normalizePhaseName pads the major number only and preserves the
+// minor verbatim, so a computed phase like '02-3' would NOT match a canonical
+// padded dir token like '02-03' under the old string-equality check.
+// The fix: parse both tokens into integer segments (splitting on [-.]); compare
+// component-wise so 2-3 / 02-3 / 02-03 all reconcile.
+
+const { phaseTokenMatches } = require('../get-shit-done/bin/lib/core.cjs');
+
+describe('phaseTokenMatches (D-21: numeric-segment-tolerant)', () => {
+  // ── Exact-bug regression ─────────────────────────────────────────────────
+  // This is THE duplicate-dir root cause: padded dir (CK-02-03-attorney-flow)
+  // that an unpadded computed phase ('02-3') FAILED to match under old
+  // string-equality logic and MUST match under new numeric logic.
+  test('[D-21 REGRESSION] padded dir CK-02-03-attorney-flow matches unpadded phase 02-3', () => {
+    assert.equal(phaseTokenMatches('CK-02-03-attorney-flow', '02-3'), true,
+      'BUG REPRO: Old string-equality returned false here, causing duplicate-dir spawn');
+  });
+
+  // ── Core numeric tolerance cases ─────────────────────────────────────────
+  test('both padded: CK-02-03-x matches 02-03', () => {
+    assert.equal(phaseTokenMatches('CK-02-03-x', '02-03'), true);
+  });
+
+  test('unpadded dir 05-1-x matches 05-1 (unpadded-minor project unaffected)', () => {
+    assert.equal(phaseTokenMatches('05-1-x', '05-1'), true);
+  });
+
+  test('[D-21] deep-decomp: CK-02-04.03-x matches 02-4.3 (one-hyphen first boundary + dotted deeper)', () => {
+    assert.equal(phaseTokenMatches('CK-02-04.03-x', '02-4.3'), true);
+  });
+
+  test('[D-21] all unpadded segments reconcile: 2-3 vs 02-03', () => {
+    assert.equal(phaseTokenMatches('02-03-slug', '2-3'), true);
+  });
+
+  // ── No false-match / spoofing guards (T-2.01-13-02) ─────────────────────
+  test('different minor — no false match: CK-02-03-x does NOT match 02-4', () => {
+    assert.equal(phaseTokenMatches('CK-02-03-x', '02-4'), false);
+  });
+
+  test('different major — no false match: CK-02-03-x does NOT match 03-3', () => {
+    assert.equal(phaseTokenMatches('CK-02-03-x', '03-3'), false);
+  });
+
+  test('different deep level — no false match: CK-02-04.03-x does NOT match 02-4.4', () => {
+    assert.equal(phaseTokenMatches('CK-02-04.03-x', '02-4.4'), false);
+  });
+
+  test('padding-only difference must NOT create false match on different value: 02-3 != 02-30', () => {
+    assert.equal(phaseTokenMatches('02-03-foo', '02-30'), false,
+      'SECURITY: 02-3 segments [2,3] must NOT match 02-30 segments [2,30]');
+  });
+});
