@@ -159,6 +159,46 @@ describe('W021: Milestone prefix mismatch', () => {
     );
   });
 
+  test('[D-20] matching prefix one-hyphen form (v1.0 + Phase 1-01) -> no W021', () => {
+    // After the D-20 flip, ROADMAP headings use one-hyphen form.
+    // W021 must still correctly validate — no false positive for `Phase 1-01` under v1.0.
+    writeRoadmap(tmpDir, [
+      '# Roadmap',
+      '',
+      '## [GSD] v1.0 — Foo',
+      '',
+      '### Phase 1-01: Setup',
+      '',
+    ].join('\n'));
+    writeStateMd(tmpDir, 'v1.0');
+    writeConfigJson(tmpDir);
+
+    const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
+    assert.ok(
+      !out.warnings.some(w => typeof w === 'string' && w.includes('[W021]')),
+      `Did not expect W021 for one-hyphen Phase 1-01 under v1.0: ${JSON.stringify(out.warnings)}`
+    );
+  });
+
+  test('[D-20] mismatched prefix one-hyphen form (v2.0 section, Phase 1-01) -> W021 fires', () => {
+    writeRoadmap(tmpDir, [
+      '# Roadmap',
+      '',
+      '## [GSD] v2.0 — Bar',
+      '',
+      '### Phase 1-01: Mismatch',
+      '',
+    ].join('\n'));
+    writeStateMd(tmpDir, 'v2.0');
+    writeConfigJson(tmpDir);
+
+    const out = parseValidateOutput(runGsdTools('roadmap validate', tmpDir));
+    const w021 = out.warnings.find(w => typeof w === 'string' && w.includes('[W021]'));
+    assert.ok(w021, `Expected W021 for one-hyphen Phase 1-01 under v2.0: ${JSON.stringify(out.warnings)}`);
+    assert.ok(w021.includes('v2.0'), `W021 should reference section v2.0: ${w021}`);
+    assert.ok(w021.includes('v1.0'), `W021 should reference derived v1.0: ${w021}`);
+  });
+
   test('`roadmap validate` and `validate consistency` return the same shape', () => {
     writeRoadmap(tmpDir, [
       '# Roadmap',

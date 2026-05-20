@@ -82,14 +82,15 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     assert.equal(json.convention, 'milestone-prefixed');
 
     // Verify FS state
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02.01-foo')), 'GSD-02-foo should be renamed to GSD-02.01-foo');
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-03.01-bar')), 'GSD-03-bar should be renamed to GSD-03.01-bar');
+    // D-20: one-hyphen-then-dots — dir uses one hyphen after milestone integer
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-01-foo')), 'GSD-02-foo should be renamed to GSD-02-01-foo (one-hyphen form)');
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-03-01-bar')), 'GSD-03-bar should be renamed to GSD-03-01-bar (one-hyphen form)');
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-foo')), 'old GSD-02-foo should be gone');
 
-    // ROADMAP heading rewritten (D-06: unpadded sub-index in ROADMAP)
+    // ROADMAP heading rewritten (D-20: one-hyphen separator; D-06: unpadded sub-index in ROADMAP)
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
-    assert.match(roadmap, /### Phase 2\.1:/);
-    assert.match(roadmap, /### Phase 3\.1:/);
+    assert.match(roadmap, /### Phase 2-1:/);
+    assert.match(roadmap, /### Phase 3-1:/);
 
     // Config flag set
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
@@ -97,9 +98,10 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
   });
 
   test('idempotent: re-run on already-migrated project returns alreadyMigrated: true', () => {
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2.1: Foo\n');
+    // D-20: already-migrated uses one-hyphen form
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
     writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
-    mkPhaseDir(tmpDir, 'GSD-02.01-foo');
+    mkPhaseDir(tmpDir, 'GSD-02-01-foo');
     gitCommit(tmpDir, 'fixture: already migrated');
 
     const result = runUpgrade(tmpDir, '--apply');
@@ -193,7 +195,8 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
 
     // FS unchanged
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-foo')));
-    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02.01-foo')));
+    // D-20: target one-hyphen form (not dot form)
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-01-foo')));
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
     assert.notEqual(cfg.phase_id_convention, 'milestone-prefixed');
   });
@@ -212,13 +215,42 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     const json = parseJson(result);
     assert.equal(json.success, true);
 
-    // Non-sentinel renamed; sentinel left alone
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02.01-foo')), 'non-sentinel should migrate');
+    // D-20: non-sentinel renamed to one-hyphen form; sentinel left alone
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-01-foo')), 'non-sentinel should migrate to GSD-02-01-foo (one-hyphen form)');
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-999.1-backlog')), 'sentinel phase dir should NOT be renamed');
 
-    // ROADMAP heading for sentinel unchanged
+    // ROADMAP heading for sentinel unchanged; non-sentinel gets hyphen form
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
     assert.match(roadmap, /### Phase 999\.1: Backlog/);
+    assert.match(roadmap, /### Phase 2-1: Foo/);
+  });
+
+  test('[D-20] deep-decomp: Phase 2.4.3 migrates to Phase 2-04.03 (one hyphen + dot)', () => {
+    // The critical deep-decomp test per plan acceptance criteria.
+    // The output ROADMAP heading must use hyphen for FIRST sep only.
+    // Deep dir migrates: CK-02.4.3-x → CK-02-04.03-x (one hyphen).
+    writeRoadmap(tmpDir,
+      '# Roadmap\n\n### Phase 2: Foo\n\n### Phase 2.4.3: Deep\n'
+    );
+    writeConfig(tmpDir, { project_code: 'TEST' });
+    mkPhaseDir(tmpDir, 'TEST-02-foo');
+    mkPhaseDir(tmpDir, 'TEST-02.4.3-deep');
+    gitCommit(tmpDir, 'fixture: deep-decomp phase');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true);
+
+    // Deep dir renamed to one-hyphen-then-dot form (NOT 02-04-03)
+    const deepDir = path.join(tmpDir, '.planning', 'phases', 'TEST-02-04.03-deep');
+    assert.ok(fs.existsSync(deepDir), `expected TEST-02-04.03-deep (one hyphen), but not found`);
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'TEST-02-04-03-deep')), 'must NOT produce double-hyphen TEST-02-04-03-deep');
+
+    // ROADMAP heading uses one-hyphen-unpadded form (D-06 + D-20)
+    const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+    assert.match(roadmap, /### Phase 2-04\.03: Deep/, 'ROADMAP heading must be Phase 2-04.03 (one hyphen)');
+    assert.ok(!roadmap.includes('Phase 2-04-03'), 'ROADMAP must NOT contain double-hyphen Phase 2-04-03');
   });
 
   test('path traversal guard rejects phase IDs containing ".." / "/" / "\\"', () => {
@@ -228,6 +260,8 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     // guard at its origin so the mitigation has explicit coverage (T-2.01-06-01).
     const { isValidPhaseId } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
     assert.equal(typeof isValidPhaseId, 'function', 'isValidPhaseId must be exported');
+    // D-20: one-hyphen forms are also valid phase IDs for the guard
+    assert.equal(isValidPhaseId('2-01'), true);
     assert.equal(isValidPhaseId('2.01'), true);
     assert.equal(isValidPhaseId('999.1'), true);
     assert.equal(isValidPhaseId('12A.1'), true);
