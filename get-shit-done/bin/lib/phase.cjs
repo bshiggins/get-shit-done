@@ -4,7 +4,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { escapeRegex, loadConfig, normalizePhaseName, phaseMarkdownRegexSource, comparePhaseNum, findPhaseInternal, getArchivedPhaseDirs, generateSlugInternal, getMilestonePhaseFilter, stripShippedMilestones, extractCurrentMilestone, replaceInCurrentMilestone, toPosixPath, output, error, readSubdirectories, phaseTokenMatches } = require('./core.cjs');
+const { escapeRegex, loadConfig, normalizePhaseName, phaseMarkdownRegexSource, comparePhaseNum, findPhaseInternal, getArchivedPhaseDirs, generateSlugInternal, getMilestonePhaseFilter, stripShippedMilestones, extractCurrentMilestone, replaceInCurrentMilestone, toPosixPath, output, error, readSubdirectories, phaseTokenMatches, extractPhaseToken, parsePhaseSegments } = require('./core.cjs');
 const { platformWriteSync, platformReadSync, platformEnsureDir } = require('./shell-command-projection.cjs');
 const { planningDir, withPlanningLock } = require('./planning-workspace.cjs');
 const { extractFrontmatter } = require('./frontmatter.cjs');
@@ -158,10 +158,30 @@ function cmdPhaseNextDecimal(cwd, basePhase, raw) {
       const dirs = entries.filter(e => e.isDirectory()).map(e => e.name);
       baseExists = dirs.some(d => phaseTokenMatches(d, normalized));
 
-      const dirPattern = new RegExp(`^(?:[A-Z]{1,6}-)?${escapeRegex(normalized)}\\.(\\d+)`);
+      // D-21 (Plan 13): Numeric-segment-tolerant base-match for decimal scanning.
+      // The old dirPattern required exact padding agreement on the base, so
+      // canonical padded dirs (CK-02-01-foo) were missed when normalized='02'.
+      // Replace with segment-based comparison: extract the phase token from each
+      // dir, compare the base part numerically, and if the dir has exactly one
+      // more segment, add that segment as the sub-index.
+      const baseParsed = parsePhaseSegments(normalized);
       for (const dir of dirs) {
-        const match = dir.match(dirPattern);
-        if (match) decimalSet.add(parseInt(match[1], 10));
+        const token = extractPhaseToken(dir);
+        const tokenParsed = parsePhaseSegments(token);
+        if (!tokenParsed || !baseParsed) continue;
+        // Dir must have exactly one more segment than the base (it's a sub-phase)
+        if (tokenParsed.segments.length !== baseParsed.segments.length + 1) continue;
+        // Milestone integer and letter must match
+        if (tokenParsed.milestoneInt !== baseParsed.milestoneInt) continue;
+        if (tokenParsed.letter !== baseParsed.letter) continue;
+        // All base segments must match numerically
+        let baseMatch = true;
+        for (let i = 0; i < baseParsed.segments.length; i++) {
+          if (tokenParsed.segments[i] !== baseParsed.segments[i]) { baseMatch = false; break; }
+        }
+        if (!baseMatch) continue;
+        // The last segment of the dir token is the sub-index
+        decimalSet.add(tokenParsed.segments[tokenParsed.segments.length - 1]);
       }
     }
 

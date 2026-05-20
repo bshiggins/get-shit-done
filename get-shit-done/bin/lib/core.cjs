@@ -1966,4 +1966,5 @@ module.exports = {
   timeAgo,
   pruneOrphanedWorktrees,
   inspectWorktreeHealth,
+  parsePhaseSegments,
 };

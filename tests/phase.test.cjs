@@ -220,8 +220,10 @@ describe('phase next-decimal D-21 numeric-tolerant dir scan', () => {
     // Base input: '2' (unpadded) → normalized '02'
     // dirPattern bug: '^(?:[A-Z]{1,6}-)?02\\.(\\d+)' misses these dirs.
     // After fix: segment-based scan correctly identifies sub-index 1 and 2.
+    // CK-02-foundation is the base phase dir (needed for baseExists=true check).
     const phasesDir = require('path').join(tmpDir, '.planning', 'phases');
-    require('fs').mkdirSync(require('path').join(phasesDir, 'CK-02-01-foundation'), { recursive: true });
+    require('fs').mkdirSync(require('path').join(phasesDir, 'CK-02-foundation'), { recursive: true });
+    require('fs').mkdirSync(require('path').join(phasesDir, 'CK-02-01-foundation-sub'), { recursive: true });
     require('fs').mkdirSync(require('path').join(phasesDir, 'CK-02-02-migration'), { recursive: true });
 
     const result = runGsdTools('phase next-decimal 2', tmpDir);
@@ -230,7 +232,7 @@ describe('phase next-decimal D-21 numeric-tolerant dir scan', () => {
     const output = JSON.parse(result.output);
     assert.strictEqual(output.next, '02.3', 'should compute next=3 from padded dirs 01 and 02');
     assert.ok(output.existing.length >= 2, `should find at least 2 existing decimals, got ${JSON.stringify(output.existing)}`);
-    assert.strictEqual(output.found, true, 'base phase should be found (padded dir matches unpadded base)');
+    assert.strictEqual(output.found, true, 'base phase should be found (padded dir CK-02-foundation matches unpadded base 02)');
   });
 
   test('[D-21] unpadded-minor base phase dirs still work (05-1-foo with base 5)', () => {
