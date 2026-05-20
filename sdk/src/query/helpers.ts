@@ -395,6 +395,45 @@ export function getPhaseDirFromPhaseId(
   return `${prefix}${paddedNum}-${slug}`;
 }
 
+// ─── getPhaseDisplayLabel ───────────────────────────────────────────────────
+
+/**
+ * Render the human-facing phase label for banners and agent descriptions.
+ *
+ * **D-25 (Plan 15, 2026-05-20):** GSD human-facing output renders
+ * `[{PROJECT_CODE}] {phase-id}` instead of the bare `PHASE {N}` / `Phase {N}`.
+ *
+ * Reuses Plan 11's D-20 canonical-id logic via `getPhaseDirFromPhaseId`
+ * (phaseName=null returns the padded one-hyphen-then-dots id form directly,
+ * without slug or project_code prefix). Does NOT duplicate the 3-step
+ * normalize→pad→flip logic — it delegates entirely.
+ *
+ * **Output form:** `[${projectCode}] ${canonicalId}` when projectCode is a
+ * non-empty string; `${canonicalId}` when projectCode is omitted or empty.
+ *
+ * **No literal "Phase" word** in the output.
+ *
+ * @example
+ * ```typescript
+ * getPhaseDisplayLabel('2-1', 'GSD')   // '[GSD] 02-01'
+ * getPhaseDisplayLabel('2.4.3', 'CK')  // '[CK] 02-04.03'
+ * getPhaseDisplayLabel('2-01', '')     // '02-01'
+ * getPhaseDisplayLabel('2-01')         // '02-01'
+ * ```
+ *
+ * @param phaseId - Phase ID in any accepted form ('2-01', '2.01', '2.1', 'GSD-2.01')
+ * @param projectCode - Optional project code prefix (e.g. 'GSD', 'CK'). Empty or omitted → no bracket prefix.
+ * @returns Display label string — never contains the literal word "Phase"
+ */
+export function getPhaseDisplayLabel(phaseId: string, projectCode: string = ''): string {
+  // Delegate to getPhaseDirFromPhaseId(phaseId, null, '') which returns
+  // the D-20 padded one-hyphen-then-dots canonical id when phaseName is null.
+  // The return type is string|null but with phaseName=null the slug branch is
+  // never entered, so the result is always a string. We cast for TypeScript.
+  const canonicalId = getPhaseDirFromPhaseId(phaseId, null, '') as string;
+  return projectCode ? `[${projectCode}] ${canonicalId}` : canonicalId;
+}
+
 // ─── comparePhaseNum ────────────────────────────────────────────────────────
 
 /**

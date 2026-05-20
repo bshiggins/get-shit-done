@@ -33,11 +33,12 @@ const BANNER = `'use strict';
  * Regenerate: cd sdk && npm run gen:helpers
  *
  * Milestone Helper API — pure-function exports for Phase 2.01
- * milestone-prefixed phase ID convention (D-06/D-07/D-08/D-17):
+ * milestone-prefixed phase ID convention (D-06/D-07/D-08/D-17/D-25):
  *   - SENTINEL_RANGES: ReadonlySet<number>
  *   - isSentinelPhaseId(phaseId): boolean
  *   - getMilestoneFromPhaseId(phaseId): string | null
  *   - getPhaseDirFromPhaseId(phaseId, phaseName?, projectCode?): string | null
+ *   - getPhaseDisplayLabel(phaseId, projectCode?): string
  *
  * normalizePhaseName + generatePhaseSlug are embedded as local helpers so
  * downstream CJS consumers can require this adapter without any further
@@ -60,6 +61,7 @@ export async function buildHelpersCjs() {
     getMilestoneFromPhaseId,
     getPhaseDirFromPhaseId,
     extractPhaseToken,
+    getPhaseDisplayLabel,
     normalizePhaseName,
   } = await import(helpersUrl.href);
   const { generatePhaseSlug } = await import(policyUrl.href);
@@ -74,6 +76,7 @@ export async function buildHelpersCjs() {
   const getMilestoneFromPhaseIdBody = getMilestoneFromPhaseId.toString();
   const getPhaseDirFromPhaseIdBody = getPhaseDirFromPhaseId.toString();
   const extractPhaseTokenBody = extractPhaseToken.toString();
+  const getPhaseDisplayLabelBody = getPhaseDisplayLabel.toString();
 
   const parts = [
     BANNER.trimEnd(),
@@ -92,7 +95,9 @@ export async function buildHelpersCjs() {
     '',
     extractPhaseTokenBody,
     '',
-    'module.exports = { SENTINEL_RANGES, isSentinelPhaseId, getMilestoneFromPhaseId, getPhaseDirFromPhaseId, extractPhaseToken };',
+    getPhaseDisplayLabelBody,
+    '',
+    'module.exports = { SENTINEL_RANGES, isSentinelPhaseId, getMilestoneFromPhaseId, getPhaseDirFromPhaseId, extractPhaseToken, getPhaseDisplayLabel };',
     '',
   ];
 

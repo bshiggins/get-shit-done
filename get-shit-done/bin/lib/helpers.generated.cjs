@@ -7,11 +7,12 @@
  * Regenerate: cd sdk && npm run gen:helpers
  *
  * Milestone Helper API — pure-function exports for Phase 2.01
- * milestone-prefixed phase ID convention (D-06/D-07/D-08/D-17):
+ * milestone-prefixed phase ID convention (D-06/D-07/D-08/D-17/D-25):
  *   - SENTINEL_RANGES: ReadonlySet<number>
  *   - isSentinelPhaseId(phaseId): boolean
  *   - getMilestoneFromPhaseId(phaseId): string | null
  *   - getPhaseDirFromPhaseId(phaseId, phaseName?, projectCode?): string | null
+ *   - getPhaseDisplayLabel(phaseId, projectCode?): string
  *
  * normalizePhaseName + generatePhaseSlug are embedded as local helpers so
  * downstream CJS consumers can require this adapter without any further
@@ -145,4 +146,13 @@ function extractPhaseToken(dirName) {
     return dirName;
 }
 
-module.exports = { SENTINEL_RANGES, isSentinelPhaseId, getMilestoneFromPhaseId, getPhaseDirFromPhaseId, extractPhaseToken };
+function getPhaseDisplayLabel(phaseId, projectCode = '') {
+    // Delegate to getPhaseDirFromPhaseId(phaseId, null, '') which returns
+    // the D-20 padded one-hyphen-then-dots canonical id when phaseName is null.
+    // The return type is string|null but with phaseName=null the slug branch is
+    // never entered, so the result is always a string. We cast for TypeScript.
+    const canonicalId = getPhaseDirFromPhaseId(phaseId, null, '');
+    return projectCode ? `[${projectCode}] ${canonicalId}` : canonicalId;
+}
+
+module.exports = { SENTINEL_RANGES, isSentinelPhaseId, getMilestoneFromPhaseId, getPhaseDirFromPhaseId, extractPhaseToken, getPhaseDisplayLabel };
