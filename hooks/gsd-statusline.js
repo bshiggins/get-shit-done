@@ -270,7 +270,16 @@ function formatGsdState(s) {
 
   // Milestone segment: version + name + (opt-in) progress bar + (D-19) mismatch glyph
   if (s.milestone || s.milestoneName) {
-    const ver = s.milestone || '';
+    // Bracket convention (slice 1 of the bracket-model re-architecture): render the milestone as
+    // `[{PROJECT_CODE}.{MM}]` (e.g. `[GSD.01]`) derived from projectCode + milestone version, dot
+    // joiner per the locked display form `[CK.02] 02.02-00`. Falls back to the bare milestone
+    // version (e.g. `v1.0`) when projectCode is absent or the version has no parseable integer —
+    // matching the helper-absent graceful-degradation pattern used elsewhere in this renderer.
+    let ver = s.milestone || '';
+    if (s.projectCode && s.milestone) {
+      const mMatch = String(s.milestone).match(/(\d+)/);
+      if (mMatch) ver = `[${s.projectCode}.${mMatch[1].padStart(2, '0')}]`;
+    }
     const name = (s.milestoneName && s.milestoneName !== 'milestone') ? s.milestoneName : '';
     const bar = renderProgressBar(s.percent);
 
