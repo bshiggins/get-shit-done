@@ -251,6 +251,139 @@ describe('phase next-decimal D-21 numeric-tolerant dir scan', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// phase next-decimal D-21 bracket-form regression (GSD-02.02)
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Extends the D-21 tests with bracket/Option-B dir form (CK.02-02.01-foo).
+// extractPhaseToken's new bracket-prefix branch makes phaseTokenMatches work
+// for these dirs; cmdPhaseNextDecimal uses phaseTokenMatches internally.
+// Also tests that cmdPhaseNextDecimal's ROADMAP scan finds bracket headings.
+
+describe('phase next-decimal D-21 bracket-form regression', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  test('[D-21 bracket] bracket-form dirs (CK.02-02.01-foo) recognized via extractPhaseToken fix', () => {
+    // Bracket dirs: CK.02-02.01-foo, CK.02-02.02-bar (sub-phases of milestone-int=2 base 02)
+    // Base input: '2' → normalized '02'
+    // extractPhaseToken('CK.02-02.01-foo') must return '02.01' (bracket-prefix branch)
+    // parsePhaseSegments('02.01') → { milestoneInt: 2, letter: '', segments: [1] }
+    // Base '02' → { milestoneInt: 2, letter: '', segments: [] }
+    // segments.length(1) === base.segments.length(0) + 1 ✓ → adds 1 to decimalSet
+    const phasesDir = path.join(tmpDir, '.planning', 'phases');
+    fs.mkdirSync(path.join(phasesDir, 'CK.02-02-foundation'), { recursive: true });
+    fs.mkdirSync(path.join(phasesDir, 'CK.02-02.01-foundation-sub'), { recursive: true });
+    fs.mkdirSync(path.join(phasesDir, 'CK.02-02.02-migration'), { recursive: true });
+
+    const result = runGsdTools('phase next-decimal 2', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.next, '02.3', 'should compute next=3 from bracket dirs 02.01 and 02.02');
+    assert.ok(output.existing.length >= 2, `should find at least 2 existing decimals, got ${JSON.stringify(output.existing)}`);
+  });
+
+  test('[D-21 bracket] ROADMAP bracket heading scanned by cmdPhaseNextDecimal (BLOCKER 1)', () => {
+    // ROADMAP has a bracket heading '### [GSD.02] 02.02: name' — cmdPhaseNextDecimal
+    // must parse it and compute next as 02.3 (not 02.1 from an empty set).
+    const phasesDir = path.join(tmpDir, '.planning', 'phases');
+    fs.mkdirSync(path.join(phasesDir, 'GSD.02-02-base'), { recursive: true });
+
+    // Write a ROADMAP with bracket headings (no legacy 'Phase' keyword)
+    const roadmapContent = `# Roadmap\n\n## v2.0\n\n### [GSD.02] 02.01: Foundation\n\n**Goal:** Base\n\n### [GSD.02] 02.02: Migration\n\n**Goal:** Migrate\n`;
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmapContent);
+
+    const result = runGsdTools('phase next-decimal 2', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.next, '02.3', 'should parse bracket headings and compute next=3 (BLOCKER 1 fix)');
+    assert.ok(output.existing.some(e => e.includes('02.01')), `should find 02.01 in existing: ${JSON.stringify(output.existing)}`);
+    assert.ok(output.existing.some(e => e.includes('02.02')), `should find 02.02 in existing: ${JSON.stringify(output.existing)}`);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// phase add — bracket EMIT template (GSD-02.02)
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// After GSD-02.02: when project_code is set in config, cmdPhaseAdd MUST write
+// the ROADMAP heading in the bracket no-"Phase"-word form:
+//   ### [GSD.02] 5: name
+// NOT the legacy ### Phase 5: form.
+
+describe('phase add bracket EMIT template', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  test('[bracket emit] phase add writes bracket heading when projectCode is set (NEW BLOCKER)', () => {
+    // Set up ROADMAP.md with 4 existing bracket phases
+    const roadmapContent = `# Roadmap\n\n## v2.0\n\n### [GSD.02] 01: Foundation\n\n**Goal:** Base\n\n### [GSD.02] 02: API\n\n**Goal:** API\n\n### [GSD.02] 03: Auth\n\n**Goal:** Auth\n\n### [GSD.02] 04: UI\n\n**Goal:** UI\n---\n`;
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmapContent);
+
+    // Set project_code in config
+    const configPath = path.join(tmpDir, '.planning', 'config.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    config.project_code = 'GSD';
+    // Write current milestone to STATE.md frontmatter for milestone derivation
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, '---\nmilestone: v2.0\n---\n\n# State\n');
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+
+    const result = runGsdTools('phase add "Deploy Pipeline"', tmpDir);
+    assert.ok(result.success, `phase add failed: ${result.error}`);
+
+    const updatedRoadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+    // Must NOT contain legacy 'Phase 5:' heading form
+    assert.ok(
+      !updatedRoadmap.includes('### Phase 5:'),
+      `ROADMAP must NOT contain legacy '### Phase 5:' (got: ${updatedRoadmap.slice(updatedRoadmap.indexOf('Deploy'))})`
+    );
+    // Must contain bracket form  (### [GSD.02] 5: or similar)
+    assert.ok(
+      /###\s*\[GSD\.\d+\]\s*\d+:/.test(updatedRoadmap),
+      `ROADMAP must contain bracket heading '### [GSD.MM] N:' (got roadmap: ${updatedRoadmap})`
+    );
+  });
+
+  test('[bracket emit] phase add writes legacy Phase heading when projectCode absent (back-compat)', () => {
+    // Without project_code, falls back to legacy ### Phase N: form
+    const roadmapContent = `# Roadmap\n\n### Phase 1: Foundation\n\n**Goal:** Base\n---\n`;
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmapContent);
+
+    // Ensure no project_code in config
+    const configPath = path.join(tmpDir, '.planning', 'config.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    delete config.project_code;
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+
+    const result = runGsdTools('phase add "API Layer"', tmpDir);
+    assert.ok(result.success, `phase add failed: ${result.error}`);
+
+    const updatedRoadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+    // Back-compat: legacy form expected when no projectCode
+    assert.ok(
+      updatedRoadmap.includes('### Phase 2:'),
+      `Back-compat: ROADMAP must contain '### Phase 2:' when no project_code (got: ${updatedRoadmap})`
+    );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // phase-plan-index command
 // ─────────────────────────────────────────────────────────────────────────────
 
