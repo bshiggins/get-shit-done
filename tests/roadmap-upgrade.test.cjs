@@ -1316,3 +1316,58 @@ describe('pre-dispatch drift gate', () => {
     assert.equal(status, '', 'git working tree must be clean after blocked command');
   });
 });
+
+// ─── Gap #1: gitAwareRename must not leak git stderr on untracked paths ─────
+//
+// gitAwareRename probes `git ls-files --error-unmatch <src>` to decide tracked
+// vs untracked. On an untracked path that probe exits non-zero and — because
+// execFileSync inherits the child's stderr to fd 2 — git's "pathspec ... did
+// not match" text leaks to the parent process's stderr, polluting the command's
+// JSON output for programmatic callers. The probe's exit code is all we need;
+// its stderr must be suppressed. Subprocess test because inherited fd-2 output
+// bypasses any in-process process.stderr.write spy.
+const { spawnSync } = require('child_process');
+const RU_MOD = path.resolve(__dirname, '../get-shit-done/bin/lib/roadmap-upgrade.cjs');
+
+describe('gitAwareRename — untracked stderr suppression (gap #1)', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  test('renames an UNTRACKED file with zero git stderr noise', () => {
+    const src = path.join(tmpDir, 'untracked-src.txt');
+    const dst = path.join(tmpDir, 'untracked-dst.txt');
+    fs.writeFileSync(src, 'hello');
+    const script =
+      `const {gitAwareRename}=require(${JSON.stringify(RU_MOD)});` +
+      `gitAwareRename(${JSON.stringify(src)},${JSON.stringify(dst)},${JSON.stringify(tmpDir)});`;
+    const res = spawnSync(process.execPath, ['-e', script], { cwd: tmpDir, encoding: 'utf8' });
+
+    assert.equal(res.status, 0, `child exited non-zero: ${res.stderr}`);
+    assert.ok(fs.existsSync(dst), 'dst should exist after rename');
+    assert.ok(!fs.existsSync(src), 'src should be gone after rename');
+    assert.equal(
+      res.stderr.trim(), '',
+      `expected clean stderr on untracked rename, got: ${JSON.stringify(res.stderr)}`
+    );
+  });
+
+  test('renames a TRACKED file (git mv path still works)', () => {
+    const src = path.join(tmpDir, 'tracked-src.txt');
+    fs.writeFileSync(src, 'hi');
+    execSync('git add -A', { cwd: tmpDir, stdio: 'pipe' });
+    execSync('git commit -m "track file"', { cwd: tmpDir, stdio: 'pipe' });
+    const dst = path.join(tmpDir, 'tracked-dst.txt');
+    const script =
+      `const {gitAwareRename}=require(${JSON.stringify(RU_MOD)});` +
+      `gitAwareRename(${JSON.stringify(src)},${JSON.stringify(dst)},${JSON.stringify(tmpDir)});`;
+    const res = spawnSync(process.execPath, ['-e', script], { cwd: tmpDir, encoding: 'utf8' });
+
+    assert.equal(res.status, 0, `child exited non-zero: ${res.stderr}`);
+    assert.ok(fs.existsSync(dst), 'dst should exist after git mv');
+    assert.ok(!fs.existsSync(src), 'src should be gone after git mv');
+    // git mv stages the rename — porcelain shows a staged R/A, not untracked '??'
+    const porcelain = execSync('git status --porcelain', { cwd: tmpDir, encoding: 'utf8' });
+    assert.ok(/tracked-dst\.txt/.test(porcelain), 'rename should be staged by git mv');
+  });
+});

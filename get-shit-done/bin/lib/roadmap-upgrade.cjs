@@ -1048,10 +1048,12 @@ function cleanupSentinel(_cwd, _sentinelSha) {
 // Idempotent: if src === dst (same resolved path), this is a no-op.
 function gitAwareRename(src, dst, cwd) {
   if (src === dst) return;
-  // Check if the source path is tracked in git
+  // Check if the source path is tracked in git. Only the exit code matters —
+  // suppress stdio so the probe's "pathspec did not match" stderr on untracked
+  // paths is NOT inherited to the parent's fd 2 (would pollute JSON output).
   let isTracked = false;
   try {
-    execFileSync('git', ['ls-files', '--error-unmatch', src], { cwd, encoding: 'utf8' });
+    execFileSync('git', ['ls-files', '--error-unmatch', src], { cwd, stdio: 'ignore' });
     isTracked = true;
   } catch {
     isTracked = false;
@@ -1352,4 +1354,6 @@ module.exports = {
   DEPRECATED_CONFIG_KEYS,
   // D-22 (Plan 14): auto-trigger drift predicate
   detectConventionDrift,
+  // GSD-02.02 gap #1: exported for stderr-suppression regression test
+  gitAwareRename,
 };
