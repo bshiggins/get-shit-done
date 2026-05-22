@@ -413,9 +413,10 @@ function cmdVerifyKeyLinks(cwd, planFilePath, raw) {
   }, raw, verified === results.length ? 'valid' : 'invalid');
 }
 
-// D-20 (Plan 11): TOKEN shape is `\d+[A-Z]?-\d+(?:\.\d+)*` (one-hyphen-then-dots).
-// Backwards-tolerant: try one-hyphen form first, then legacy all-dot form.
-const PHASE_TOKEN_FROM_DIR_RE = /^(?:[A-Z]{1,6}-)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))(?:-|$)/i;
+// Bracket/Option-B model: TOKEN shape is `\d+[A-Z]?(?:\.\d+)*` (all-dot phase token).
+// Dir form: CK.02-02.01-slug → bracket prefix `CK.02-`, phase token `02.01`.
+// Backwards-tolerant: bracket prefix first, then D-20 one-hyphen, then legacy all-dot.
+const PHASE_TOKEN_FROM_DIR_RE = /^(?:[A-Z]{1,6}\.\d+-|[A-Z]{1,6}-)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))(?:-|$)/i;
 const MILESTONE_ARCHIVE_DIR_RE = /^v\d+.*-phases$/i;
 
 function listMilestoneArchiveDirs(planBase) {
@@ -520,11 +521,17 @@ function checkMilestonePrefixMismatch(roadmapContent, warnings) {
   // free-form `milestone:` field convention — e.g. v2.0, v2.1, v2.0.5).
   // Bounded character class for bracket token (T-2.01-05-01 mitigation).
   const sectionRe = /^##\s+(?:\[[^\]]+\]\s*)?(v\d+(?:\.\d+){1,2})(?:\s|$|[-—])/;
-  // Phase-heading regex matches W001-W020 pattern at line 485 plus the
-  // bracket-token tolerance landed in Plan 02 (D-03).
-  // D-20 (Plan 11): TOKEN shape is `\d+[A-Z]?-\d+(?:\.\d+)*` (one-hyphen-then-dots).
-  // Backwards-tolerant: also accepts legacy all-dot `\d+[A-Z]?(?:\.\d+)*` shape.
-  const phaseRe = /^#{2,4}\s*(?:\[[^\]]+\]\s*)?Phase\s+(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:/i;
+  // Phase-heading regex: bracket/Option-B form (LOCKED, GSD-02.02-CONTEXT):
+  //   `### [GSD.02] 02.03: Name` — bracket prefix, no "Phase" keyword.
+  // Also accepts legacy/D-20 forms for transition:
+  //   `### Phase 1.01:`, `### Phase 1-01:`, `### [bracket] Phase 1-01:`.
+  // Backwards-tolerant: all three input forms accepted during migration.
+  // Group 1 captures the numeric phase token in BOTH forms.
+  // Bracket form: `\[[A-Z]{1,6}\.\d+\]\s*` prefix then token directly.
+  // Legacy form: optional generic `\[[^\]]+\]` then optional `Phase\s+` then token.
+  // Trick: two branches share group 1 via `(?:...|...)` — branch A captures bracket token,
+  // branch B captures legacy token. Use alternation with explicit group positions:
+  const phaseRe = /^#{2,4}\s*(?:\[[A-Z]{1,6}\.\d+\]\s*(\d+[A-Z]?(?:\.\d+)*)\s*:|(?:\[[^\]]+\]\s*)?(?:Phase\s+)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:)/i;
 
   let currentSectionMilestone = null;
 
@@ -538,7 +545,8 @@ function checkMilestonePrefixMismatch(roadmapContent, warnings) {
     const phaseMatch = line.match(phaseRe);
     if (!phaseMatch) continue;
     if (!currentSectionMilestone) continue; // free-form roadmap — skip silently
-    const phaseId = phaseMatch[1];
+    // phaseRe has two alternatives: group 1 = bracket form, group 2 = legacy form
+    const phaseId = phaseMatch[1] || phaseMatch[2];
     // Finding I (2026-05-18): pass the section milestone as `activeMilestone`
     // so non-`.0` milestone markers (e.g. `v2.1` as a planned sub-cycle)
     // validate correctly when the phase's top integer matches the section's
@@ -548,7 +556,7 @@ function checkMilestonePrefixMismatch(roadmapContent, warnings) {
     if (expected !== currentSectionMilestone) {
       warnings.push(
         `[W021] Phase ${phaseId}: integer prefix implies ${expected} but is listed under ${currentSectionMilestone} section ` +
-          '— run `gsd-tools roadmap upgrade --convention milestone-prefixed` to migrate (dry-run by default).'
+          '— run `gsd-tools roadmap upgrade --convention bracket` to migrate (dry-run by default).'
       );
     }
   }
@@ -571,12 +579,14 @@ function cmdValidateConsistency(cwd, raw) {
   const roadmapContent = extractCurrentMilestone(roadmapContentRaw, cwd);
 
   // Extract phases from ROADMAP (archived milestones already stripped)
-  // D-20 (Plan 11): TOKEN shape accepts one-hyphen-then-dots or legacy all-dot form.
+  // Bracket/Option-B form: `### [GSD.02] 02.03: Name` (no "Phase" keyword, bracket prefix)
+  // Backwards-tolerant: also accepts D-20 one-hyphen and legacy all-dot forms.
+  // Two-alternative pattern: group 1 = bracket phase token, group 2 = legacy phase token.
   const roadmapPhases = new Set();
-  const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:/gi;
+  const phasePattern = /#{2,4}\s*(?:\[[A-Z]{1,6}\.\d+\]\s*(\d+[A-Z]?(?:\.\d+)*)\s*:|(?:\[[^\]]+\]\s*)?(?:Phase\s+)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:)/gi;
   let m;
   while ((m = phasePattern.exec(roadmapContent)) !== null) {
-    roadmapPhases.add(m[1]);
+    roadmapPhases.add(m[1] || m[2]);
   }
 
   // Get phases on disk (flat layout + milestone-archive layout)
