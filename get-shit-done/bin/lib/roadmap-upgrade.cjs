@@ -262,6 +262,25 @@ function buildBracketHeading(hashes, projectCode, milestonePadded, phaseToken, n
   return `${hashes} ${phaseToken}: ${name}`;
 }
 
+// Swap the inline bold identity token in a ROADMAP status BULLET in place,
+// preserving the bullet marker, checkbox, and ALL trailing prose. Converts
+//   - [x] **[opt-bracket] [Phase ]{oldId}: {name}** — status prose…
+// to
+//   - [x] **[CK.MM] {token}: {name}** — status prose…
+// (Bullets are list items, NOT section headings — converting them to `###`
+// destroys structure, drops prose, and duplicates headings. Gap #3.)
+function buildBracketBullet(rawLine, oldPhaseId, projectCode, milestonePadded, phaseToken) {
+  const escId = oldPhaseId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // group 1 = the bold-open `**` (+ any whitespace); skip an optional existing
+  // `[bracket]` prefix and an optional `Phase ` keyword, then the id and colon.
+  const tokenRe = new RegExp(`(\\*\\*\\s*)(?:\\[[^\\]]+\\]\\s*)?(?:Phase\\s+)?${escId}\\s*:`);
+  const label = projectCode
+    ? `[${projectCode}.${milestonePadded}] ${phaseToken}:`
+    : `${phaseToken}:`;
+  // Function replacement → the label is inserted literally (no `$` interpretation).
+  return rawLine.replace(tokenRe, (_m, boldOpen) => `${boldOpen}${label}`);
+}
+
 // Detect if a ROADMAP phase ID needs migration to bracket form.
 // Returns null if already migrated (bracket heading) or sentinel or invalid.
 // This function returns the NUMERIC PHASE TOKEN only (no bracket prefix —
@@ -614,8 +633,12 @@ function scanRoadmapPhaseEntries(roadmap) {
     // Must not be a milestone section marker (already caught above).
     const boldMatch = line.match(/^[\s\*\-]*(?:\[[ x~]\]\s*)?\*\*\s*(?:\[[^\]]+\]\s*)?(?:Phase\s+)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:\s*([^*\n]+)/);
     if (boldMatch) {
+      // Idempotence: skip bullets already in NEW bracket form (`**[PROJECT.MM] …`,
+      // bracket WITH a milestone dot). Old `**[GSD] Phase N` form (no dot) is NOT
+      // skipped — it still needs migration.
+      if (/\*\*\s*\[[A-Z]{1,6}\.\d+\]/.test(line)) continue;
       entries.push({
-        hashes: '###', // bold-bullet entries get ### heading level for ROADMAP edit
+        hashes: '###', // unused for bullets (in-place token swap), kept for shape parity
         phaseId: boldMatch[1],
         name: boldMatch[2].trim(),
         milestoneSectionVersion: currentMilestoneVersion,
@@ -868,12 +891,14 @@ function computeMigrationPlan(cwd) {
       const result = migrateRoadmapPhaseId(h.phaseId, sectionMilestone);
       if (result === null) continue;
       const { milestonePadded, phaseToken } = result;
-      const newHeading = buildBracketHeading(h.hashes, projectCode, milestonePadded, phaseToken, h.name);
-      // Build the old heading string for replacement in ROADMAP
-      // For bold-bullet entries the raw line is the replacement target
+      // Bold bullets: in-place token swap on the raw line (preserve structure +
+      // prose). Heading-form entries: rewrite the whole heading to bracket form.
       const oldHeading = h.isBoldBullet
-        ? h.rawLine.trim()
+        ? h.rawLine
         : `${h.hashes} Phase ${h.phaseId}: ${h.name}`;
+      const newHeading = h.isBoldBullet
+        ? buildBracketBullet(h.rawLine, h.phaseId, projectCode, milestonePadded, phaseToken)
+        : buildBracketHeading(h.hashes, projectCode, milestonePadded, phaseToken, h.name);
       roadmapEdits.push({
         oldHeading,
         newHeading,
@@ -984,7 +1009,8 @@ function writeRoadmapEdits(cwd, edits) {
   const p = path.join(cwd, '.planning', 'ROADMAP.md');
   let content = fs.readFileSync(p, 'utf8');
   for (const e of edits) {
-    content = content.replace(e.oldHeading, e.newHeading);
+    // Function replacement so `$`-sequences in status prose are inserted literally.
+    content = content.replace(e.oldHeading, () => e.newHeading);
   }
   fs.writeFileSync(p, content);
 }

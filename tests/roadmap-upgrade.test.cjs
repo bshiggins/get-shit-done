@@ -1371,3 +1371,55 @@ describe('gitAwareRename — untracked stderr suppression (gap #1)', () => {
     assert.ok(/tracked-dst\.txt/.test(porcelain), 'rename should be staged by git mv');
   });
 });
+
+// ─── Gap #3: bold-bullet phase entries preserved, not corrupted into headings ─
+//
+// Real ROADMAPs list shipped phases as status bullets carrying rich trailing
+// prose: `- [x] **Phase 2.1: Name** — COMPLETE …details…`. The migrator must
+// swap only the inline identity token (`**Phase 2.1: Name**` → `**[CK.02] 01:
+// Name**`), preserving the bullet, checkbox, and ALL trailing prose. Converting
+// the line into a `### heading` (the prior behavior) destroyed structure, dropped
+// prose, and created duplicate headings. (Surfaced by the carekit dogfood.)
+describe('bold-bullet phase entries preserved, not converted to headings (gap #3)', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  test('--apply swaps inline token, keeps bullet + checkbox + trailing prose', () => {
+    const roadmap = [
+      '# Roadmap',
+      '',
+      '## v2.0',
+      '',
+      '### v2.0 Active',
+      '- [x] **Phase 2.1: Business Listings** — COMPLETE 2026-01-01, shipped via PR #9. Keep this prose.',
+      '',
+      '## Phase Details',
+      '',
+      '### Phase 2.1: Business Listings',
+      '**Goal:** stuff',
+      '',
+    ].join('\n');
+    writeRoadmap(tmpDir, roadmap);
+    writeConfig(tmpDir, { project_code: 'CK' });
+    mkPhaseDir(tmpDir, 'CK-02.1-business-listings');
+    gitCommit(tmpDir, 'fixture: bold-bullet + detail heading');
+
+    const json = parseJson(runUpgrade(tmpDir, '--apply'));
+    assert.equal(json.success, true, `apply failed: ${JSON.stringify(json)}`);
+
+    const rm = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+    const bulletLine = rm.split('\n').find(
+      l => l.includes('Business Listings') && l.trimStart().startsWith('- ')
+    );
+    assert.ok(bulletLine, 'bullet must still exist as a list item (not converted to heading)');
+    assert.match(bulletLine, /^- \[x\] \*\*/, 'bullet checkbox + bold-open preserved');
+    assert.match(bulletLine, /\[CK\.02\] 01: Business Listings/, 'identity token swapped to bracket form');
+    assert.ok(bulletLine.includes('Keep this prose.'), 'trailing prose preserved');
+    assert.ok(!/Phase 2\.1\b/.test(bulletLine), 'old "Phase 2.1" token removed from bullet');
+    // No leftover old-form anywhere in the ROADMAP
+    assert.ok(!/Phase 2\.1\b/.test(rm), 'no leftover "Phase 2.1" old-form in ROADMAP');
+    // The Phase-Details entry remains a proper ### heading
+    assert.match(rm, /^### \[CK\.02\] 01: Business Listings$/m, 'detail heading migrated to ### bracket form');
+  });
+});
