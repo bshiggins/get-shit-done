@@ -966,6 +966,93 @@ describe('roadmap upgrade --convention bracket', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'RBCK.02-02-foo')), 'RBCK.02-02-foo must NOT exist (partial rename rolled back)');
   });
 
+  // ─── Bug 1: git mv fallback for untracked files ───────────────────────
+
+  test('[bug1] untracked .planning/ (gitignored): apply renames dirs and files via fs fallback', () => {
+    // .planning/ is gitignored → all .planning/ content is untracked.
+    // The migrator must use fs.renameSync (not git mv) for .planning/ renames.
+    // Project code: all-uppercase letters so parsePhaseDirName matches.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'UMVD' });
+    const dir = path.join(tmpDir, '.planning', 'phases', 'UMVD-02-foo');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'UMVD-02-01-PLAN.md'), '---\nphase: 2\nplan: 1\nwave: 1\n---\n# Plan\n');
+
+    // Gitignore .planning/ — no .planning/ content tracked in git
+    fs.writeFileSync(path.join(tmpDir, '.gitignore'), '.planning/\n');
+    execSync('git add .gitignore', { cwd: tmpDir, stdio: 'pipe' });
+    execSync('git commit -m "fixture: gitignore .planning (untracked rename test)"', { cwd: tmpDir, stdio: 'pipe' });
+
+    // Git status --porcelain must be clean (gitignored, not dirty)
+    const status = execSync('git status --porcelain', { cwd: tmpDir, encoding: 'utf8' }).trim();
+    assert.equal(status, '', 'git status must be clean when .planning/ is gitignored');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true, `apply must succeed on untracked .planning/; got: ${JSON.stringify(json)}`);
+
+    // Dir must be renamed via fs fallback
+    assert.ok(
+      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'UMVD.02-02-foo')),
+      'UMVD.02-02-foo must exist after fs-fallback rename'
+    );
+    assert.ok(
+      !fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'UMVD-02-foo')),
+      'old UMVD-02-foo must be gone'
+    );
+
+    // Internal file must be renamed via fs fallback
+    const newDir = path.join(tmpDir, '.planning', 'phases', 'UMVD.02-02-foo');
+    assert.ok(
+      fs.existsSync(path.join(newDir, '02-01-PLAN.md')),
+      '02-01-PLAN.md must exist (renamed from UMVD-02-01-PLAN.md via fs fallback)'
+    );
+    assert.ok(
+      !fs.existsSync(path.join(newDir, 'UMVD-02-01-PLAN.md')),
+      'stale UMVD-02-01-PLAN.md must be gone'
+    );
+
+    // ROADMAP heading rewritten
+    const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+    assert.match(roadmap, /### \[UMVD\.02\] 02: Foo/, 'ROADMAP heading must be updated to bracket form');
+  });
+
+  test('[bug1] mixed tracked/untracked: tracked file uses git mv, untracked uses fs.renameSync', () => {
+    // Two phase dirs: one tracked, one untracked. Per-file decision is made individually.
+    // Project code: all-uppercase letters so parsePhaseDirName matches.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n\n### Phase 3: Bar\n');
+    writeConfig(tmpDir, { project_code: 'MXTD' });
+
+    // Phase 2: tracked (committed before gitignore)
+    const dir2 = path.join(tmpDir, '.planning', 'phases', 'MXTD-02-foo');
+    fs.mkdirSync(dir2, { recursive: true });
+    fs.writeFileSync(path.join(dir2, 'MXTD-02-PLAN.md'), '# Plan\n');
+    execSync('git add -A', { cwd: tmpDir, stdio: 'pipe' });
+    execSync('git commit -m "fixture: tracked phase 2"', { cwd: tmpDir, stdio: 'pipe' });
+
+    // Phase 3: add AFTER gitignore is in place → untracked
+    fs.writeFileSync(path.join(tmpDir, '.gitignore'), '.planning/phases/MXTD-03-bar/\n');
+    execSync('git add .gitignore', { cwd: tmpDir, stdio: 'pipe' });
+    execSync('git commit -m "fixture: gitignore phase 3"', { cwd: tmpDir, stdio: 'pipe' });
+
+    const dir3 = path.join(tmpDir, '.planning', 'phases', 'MXTD-03-bar');
+    fs.mkdirSync(dir3, { recursive: true });
+    fs.writeFileSync(path.join(dir3, 'MXTD-03-PLAN.md'), '# Plan\n');
+
+    // Now apply: phase 2 (tracked) uses git mv; phase 3 (untracked) uses fs.renameSync
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `apply failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true, `apply must succeed; got: ${JSON.stringify(json)}`);
+
+    // Both dirs must be renamed regardless of tracking status
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD.02-02-foo')), 'MXTD.02-02-foo must exist');
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD.03-03-bar')), 'MXTD.03-03-bar must exist');
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD-02-foo')), 'old MXTD-02-foo must be gone');
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD-03-bar')), 'old MXTD-03-bar must be gone');
+  });
+
   test('[gap1+gap2] idempotence: second --apply on migrated bare-int-dir project is no-op', () => {
     // Full scenario: bare-int dir under ## vN.M heading, internal files stale.
     // After first --apply everything is migrated.

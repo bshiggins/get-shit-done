@@ -1047,6 +1047,29 @@ function cleanupSentinel(_cwd, _sentinelSha) {
   // HEAD-sha sentinel has no lingering artifact to clean up.
 }
 
+// ─── Git-aware rename helper ─────────────────────────────────────────────
+
+// Rename a file (or directory) using `git mv` when the source path is tracked
+// in git, and `fs.renameSync` when it is untracked (e.g. gitignored .planning/).
+// Decision is per-path so mixed tracked/untracked trees work file-by-file.
+// Idempotent: if src === dst (same resolved path), this is a no-op.
+function gitAwareRename(src, dst, cwd) {
+  if (src === dst) return;
+  // Check if the source path is tracked in git
+  let isTracked = false;
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', src], { cwd, encoding: 'utf8' });
+    isTracked = true;
+  } catch {
+    isTracked = false;
+  }
+  if (isTracked) {
+    execFileSync('git', ['mv', src, dst], { cwd, encoding: 'utf8' });
+  } else {
+    fs.renameSync(src, dst);
+  }
+}
+
 // ─── apply pipeline ──────────────────────────────────────────────────────
 
 function applyMigration(cwd, plan) {
@@ -1140,7 +1163,7 @@ function applyMigration(cwd, plan) {
       for (const f of plan.internalFileRenames) {
         const src = path.join(phasesDir, f.phaseDir, f.from);
         const dst = path.join(phasesDir, f.phaseDir, f.to);
-        execFileSync('git', ['mv', src, dst], { cwd, encoding: 'utf8' });
+        gitAwareRename(src, dst, cwd);
         completedFileRenames.push({ src, dst });
       }
     }
@@ -1148,7 +1171,7 @@ function applyMigration(cwd, plan) {
     for (const r of plan.dirsToRename) {
       const src = path.join(phasesDir, r.from);
       const dst = path.join(phasesDir, r.to);
-      execFileSync('git', ['mv', src, dst], { cwd, encoding: 'utf8' });
+      gitAwareRename(src, dst, cwd);
       completedDirRenames.push({ src, dst });
     }
 
