@@ -603,6 +603,259 @@ describe('roadmap upgrade --convention bracket', () => {
     // Rollup SUMMARY must still exist unchanged
     assert.ok(fs.existsSync(path.join(dir, 'GSD.02-02-01-foo-SUMMARY.md')), 'rollup SUMMARY must not be renamed');
   });
+
+  // ─── Gap 1: bare-integer dirs with ROADMAP milestone section markers ──────
+
+  test('[gap1] bare-integer dir under ## vN.M heading: dir migrates and internal files normalize', () => {
+    // ROADMAP uses ## vN.M heading form. Bare-integer Phase 3 is under ## v1.0.
+    // Expected: XYZ-03-widget → XYZ.01-03-widget (milestone=01 from v1.0 section).
+    // Internal files must strip project+milestone prefix:
+    //   XYZ-03-01-PLAN.md → 03-01-PLAN.md (strip project + milestone = bare phase)
+    //   XYZ-03-CONTEXT.md → 03-CONTEXT.md
+    const roadmap = [
+      '# Roadmap',
+      '',
+      '## v1.0',
+      '',
+      '- [ ] **Phase 3: Widget** — make widgets',
+      '',
+    ].join('\n');
+    writeRoadmap(tmpDir, roadmap);
+    writeConfig(tmpDir, { project_code: 'XYZ' });
+
+    const dir = path.join(tmpDir, '.planning', 'phases', 'XYZ-03-widget');
+    fs.mkdirSync(dir, { recursive: true });
+    // Files: project-prefixed with milestone — should normalize to bare phase only
+    fs.writeFileSync(path.join(dir, 'XYZ-03-01-PLAN.md'), '---\nphase: 3\nplan: 1\nwave: 1\n---\n# Plan\n');
+    fs.writeFileSync(path.join(dir, 'XYZ-03-CONTEXT.md'), '# Context\n');
+    // Free-form doc: no phase-id prefix — must be left unchanged
+    fs.writeFileSync(path.join(dir, 'ENHANCEMENT-ISSUE.md'), '# Enhancement\n');
+    gitCommit(tmpDir, 'fixture: bare-integer dir under ## vN.M milestone');
+
+    // Dry-run must show the dir rename
+    const dryResult = runUpgrade(tmpDir);
+    assert.ok(dryResult.success, `dry-run failed: ${dryResult.error || dryResult.output}`);
+    const dryJson = parseJson(dryResult);
+    assert.equal(dryJson.dryRun, true);
+    const dryDirs = dryJson.preview.dirsToRename || [];
+    const dirRename = dryDirs.find(r => r.from === 'XYZ-03-widget');
+    assert.ok(dirRename, `expected XYZ-03-widget in dirsToRename; got: ${JSON.stringify(dryDirs)}`);
+    assert.equal(dirRename.to, 'XYZ.01-03-widget',
+      `XYZ-03-widget should rename to XYZ.01-03-widget (milestone=01 from v1.0); got: ${dirRename.to}`);
+
+    // --apply migrates
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `apply failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true);
+
+    // Dir renamed
+    const newDir = path.join(tmpDir, '.planning', 'phases', 'XYZ.01-03-widget');
+    assert.ok(fs.existsSync(newDir), 'XYZ.01-03-widget must exist after migration');
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'XYZ-03-widget')), 'old dir must be gone');
+
+    // Internal files: project+milestone prefix stripped → bare phase only
+    assert.ok(fs.existsSync(path.join(newDir, '03-01-PLAN.md')),
+      'XYZ-03-01-PLAN.md must normalize to 03-01-PLAN.md (strip project+milestone)');
+    assert.ok(fs.existsSync(path.join(newDir, '03-CONTEXT.md')),
+      'XYZ-03-CONTEXT.md must normalize to 03-CONTEXT.md (strip project+milestone)');
+    assert.ok(!fs.existsSync(path.join(newDir, 'XYZ-03-01-PLAN.md')), 'stale XYZ-03-01-PLAN.md must be gone');
+    assert.ok(!fs.existsSync(path.join(newDir, 'XYZ-03-CONTEXT.md')), 'stale XYZ-03-CONTEXT.md must be gone');
+
+    // Free-form doc untouched
+    assert.ok(fs.existsSync(path.join(newDir, 'ENHANCEMENT-ISSUE.md')),
+      'ENHANCEMENT-ISSUE.md (free-form doc) must be left unchanged');
+  });
+
+  test('[gap1] bare-integer dir under bold **[XX] vN.M — …** milestone marker: dir migrates with correct milestone', () => {
+    // ROADMAP uses bold bullet `**[XYZ] v2.0 — Phase 5: Auth**` milestone marker form.
+    // Bare-integer Phase 5 is under **[XYZ] v2.0 — ...** → milestone = 02.
+    // Expected: ABC-05-auth → ABC.02-05-auth.
+    // Internal files normalize: ABC-05-01-PLAN.md → 05-01-PLAN.md, ABC-05-CONTEXT.md → 05-CONTEXT.md.
+    const roadmap = [
+      '# Roadmap',
+      '',
+      '**[ABC] v2.0 — Production Phase**',
+      '',
+      '- [ ] **Phase 5: Auth** — implement auth',
+      '- [ ] **Phase 6: Roles** — implement roles',
+      '',
+    ].join('\n');
+    writeRoadmap(tmpDir, roadmap);
+    writeConfig(tmpDir, { project_code: 'ABC' });
+
+    const dir5 = path.join(tmpDir, '.planning', 'phases', 'ABC-05-auth');
+    const dir6 = path.join(tmpDir, '.planning', 'phases', 'ABC-06-roles');
+    fs.mkdirSync(dir5, { recursive: true });
+    fs.mkdirSync(dir6, { recursive: true });
+    // Files with stale project+milestone prefix
+    fs.writeFileSync(path.join(dir5, 'ABC-05-01-PLAN.md'), '---\nphase: 5\nplan: 1\nwave: 1\n---\n# Plan\n');
+    fs.writeFileSync(path.join(dir5, 'ABC-05-CONTEXT.md'), '# Context\n');
+    // Free-form doc — must not be renamed
+    fs.writeFileSync(path.join(dir5, 'DOGFOOD-FINDINGS.md'), '# Findings\n');
+    fs.writeFileSync(path.join(dir6, 'ABC-06-01-PLAN.md'), '---\nphase: 6\nplan: 1\nwave: 1\n---\n# Plan\n');
+    gitCommit(tmpDir, 'fixture: bare-int dirs under bold milestone marker');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `apply failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true);
+
+    // Dir renamed: milestone=02 (from v2.0)
+    const newDir5 = path.join(tmpDir, '.planning', 'phases', 'ABC.02-05-auth');
+    const newDir6 = path.join(tmpDir, '.planning', 'phases', 'ABC.02-06-roles');
+    assert.ok(fs.existsSync(newDir5), 'ABC-05-auth → ABC.02-05-auth (milestone from v2.0)');
+    assert.ok(fs.existsSync(newDir6), 'ABC-06-roles → ABC.02-06-roles (milestone from v2.0)');
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'ABC-05-auth')), 'old dir must be gone');
+
+    // Internal files normalized
+    assert.ok(fs.existsSync(path.join(newDir5, '05-01-PLAN.md')),
+      'ABC-05-01-PLAN.md must normalize to 05-01-PLAN.md');
+    assert.ok(fs.existsSync(path.join(newDir5, '05-CONTEXT.md')),
+      'ABC-05-CONTEXT.md must normalize to 05-CONTEXT.md');
+    assert.ok(!fs.existsSync(path.join(newDir5, 'ABC-05-01-PLAN.md')), 'stale prefixed PLAN must be gone');
+
+    // Free-form doc untouched
+    assert.ok(fs.existsSync(path.join(newDir5, 'DOGFOOD-FINDINGS.md')),
+      'DOGFOOD-FINDINGS.md (free-form doc) must be left unchanged');
+  });
+
+  // ─── Gap 2: stale prefix normalization inside phase dirs ─────────────────
+
+  test('[gap2] mixed stale prefixes in one dir all normalize to uniform Option-B file form', () => {
+    // Simulates a dir that already has the correct Option-B bracket dir name
+    // (no dir rename needed) but carries heterogeneous stale file prefixes:
+    //   PROJECT-M.P-plan-TYPE.md   → P-plan-TYPE.md   (strip project + milestone)
+    //   PROJECT-M.P-TYPE.md        → P-TYPE.md         (strip project + milestone, no plan)
+    //   M.P-plan-TYPE.md           → P-plan-TYPE.md    (strip milestone only)
+    //   M.P-TYPE.md                → P-TYPE.md         (strip milestone only)
+    //   TYPE.md (no phase prefix)  → unchanged (free-form doc)
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [MIX.02] 02-04: Mixed\n');
+    writeConfig(tmpDir, { project_code: 'MIX', phase_id_convention: 'bracket' });
+
+    const dir = path.join(tmpDir, '.planning', 'phases', 'MIX.02-02-04-mixed');
+    fs.mkdirSync(dir, { recursive: true });
+
+    // Form A: PROJECT-M.P-plan-TYPE.md → P-plan-TYPE.md
+    fs.writeFileSync(path.join(dir, 'MIX-02.04-01-PLAN.md'), '---\nphase: 2.4\nplan: 1\nwave: 1\n---\n# Plan A\n');
+    fs.writeFileSync(path.join(dir, 'MIX-02.04-01-SUMMARY.md'), '# Summary A\n');
+    // Form B: PROJECT-M.P-TYPE.md → P-TYPE.md
+    fs.writeFileSync(path.join(dir, 'MIX-02.04-CONTEXT.md'), '# Context\n');
+    // Form C: M.P-plan-TYPE.md (no project prefix) → P-plan-TYPE.md
+    fs.writeFileSync(path.join(dir, '02.04-01-PLAN.md'), '---\nphase: 2.4\nplan: 1\nwave: 1\n---\n# Plan C\n');
+    // Form D: M.P-TYPE.md (no project prefix) → P-TYPE.md
+    fs.writeFileSync(path.join(dir, '02.04-PATTERNS.md'), '# Patterns\n');
+    // Free-form doc: no phase prefix at all → untouched
+    fs.writeFileSync(path.join(dir, 'FINDINGS.md'), '# Findings\n');
+    gitCommit(tmpDir, 'fixture: mixed stale prefix forms');
+
+    // Dry-run: must list the file renames in internalFileRenames
+    const dryResult = runUpgrade(tmpDir);
+    assert.ok(dryResult.success, `dry-run failed: ${dryResult.error || dryResult.output}`);
+    const dryJson = parseJson(dryResult);
+    assert.equal(dryJson.dryRun, true);
+    const renames = (dryJson.preview && dryJson.preview.internalFileRenames) || [];
+
+    // Each stale form must appear in renames with correct to value
+    const expectRename = (from, to) => {
+      const hit = renames.find(r => r.from === from && r.to === to);
+      assert.ok(hit, `expected rename {from:'${from}', to:'${to}'} in internalFileRenames; got: ${JSON.stringify(renames)}`);
+    };
+    expectRename('MIX-02.04-01-PLAN.md', '04-01-PLAN.md');
+    expectRename('MIX-02.04-01-SUMMARY.md', '04-01-SUMMARY.md');
+    expectRename('MIX-02.04-CONTEXT.md', '04-CONTEXT.md');
+    expectRename('02.04-01-PLAN.md', '04-01-PLAN.md');
+    expectRename('02.04-PATTERNS.md', '04-PATTERNS.md');
+
+    // Free-form doc must NOT appear in renames
+    const freeFormRename = renames.find(r => r.from === 'FINDINGS.md');
+    assert.ok(!freeFormRename, 'FINDINGS.md (free-form doc) must not appear in renames');
+
+    // --apply writes the renames
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `apply failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true);
+
+    // All normalized files exist
+    assert.ok(fs.existsSync(path.join(dir, '04-01-PLAN.md')), '04-01-PLAN.md must exist after normalization');
+    assert.ok(fs.existsSync(path.join(dir, '04-01-SUMMARY.md')), '04-01-SUMMARY.md must exist');
+    assert.ok(fs.existsSync(path.join(dir, '04-CONTEXT.md')), '04-CONTEXT.md must exist');
+    assert.ok(fs.existsSync(path.join(dir, '04-PATTERNS.md')), '04-PATTERNS.md must exist');
+    // Stale forms must be gone
+    assert.ok(!fs.existsSync(path.join(dir, 'MIX-02.04-01-PLAN.md')), 'stale MIX-02.04-01-PLAN.md must be gone');
+    assert.ok(!fs.existsSync(path.join(dir, 'MIX-02.04-CONTEXT.md')), 'stale MIX-02.04-CONTEXT.md must be gone');
+    assert.ok(!fs.existsSync(path.join(dir, '02.04-01-PLAN.md')), 'stale 02.04-01-PLAN.md must be gone');
+    assert.ok(!fs.existsSync(path.join(dir, '02.04-PATTERNS.md')), 'stale 02.04-PATTERNS.md must be gone');
+    // Free-form doc untouched
+    assert.ok(fs.existsSync(path.join(dir, 'FINDINGS.md')), 'FINDINGS.md (free-form) must still exist');
+  });
+
+  test('[gap2] free-form docs with no phase-id prefix are left unchanged', () => {
+    // Files that don't start with a phase-id token and don't have a TYPE suffix
+    // matching the phase-artifact pattern must be left completely alone.
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v1.0\n\n### Phase 4: Docs\n');
+    writeConfig(tmpDir, { project_code: 'DOC' });
+
+    const dir = path.join(tmpDir, '.planning', 'phases', 'DOC-04-docs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'DOC-04-DOC-docs-PLAN.md'), '---\nphase: 4\nplan: 1\nwave: 1\n---\n# Plan\n');
+    // Free-form docs — no phase-id prefix at all
+    fs.writeFileSync(path.join(dir, 'ENHANCEMENT-ISSUE.md'), '# Issue\n');
+    fs.writeFileSync(path.join(dir, 'CAREKIT-DOGFOOD-FINDINGS.md'), '# Findings\n');
+    fs.writeFileSync(path.join(dir, 'NOTES.md'), '# Notes\n');
+    gitCommit(tmpDir, 'fixture: free-form docs alongside phase artifacts');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `apply failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true);
+
+    const newDir = path.join(tmpDir, '.planning', 'phases', 'DOC.01-04-docs');
+    // Free-form docs must exist unchanged
+    assert.ok(fs.existsSync(path.join(newDir, 'ENHANCEMENT-ISSUE.md')), 'ENHANCEMENT-ISSUE.md must be unchanged');
+    assert.ok(fs.existsSync(path.join(newDir, 'CAREKIT-DOGFOOD-FINDINGS.md')), 'CAREKIT-DOGFOOD-FINDINGS.md must be unchanged');
+    assert.ok(fs.existsSync(path.join(newDir, 'NOTES.md')), 'NOTES.md must be unchanged');
+  });
+
+  test('[gap1+gap2] idempotence: second --apply on migrated bare-int-dir project is no-op', () => {
+    // Full scenario: bare-int dir under ## vN.M heading, internal files stale.
+    // After first --apply everything is migrated.
+    // Second --apply must return alreadyMigrated: true (no-op).
+    const roadmap = [
+      '# Roadmap',
+      '',
+      '## v3.0',
+      '',
+      '- [ ] **Phase 7: Jobs** — background jobs',
+      '',
+    ].join('\n');
+    writeRoadmap(tmpDir, roadmap);
+    writeConfig(tmpDir, { project_code: 'IDM' });
+
+    const dir = path.join(tmpDir, '.planning', 'phases', 'IDM-07-jobs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'IDM-07-01-PLAN.md'), '---\nphase: 7\nplan: 1\nwave: 1\n---\n# Plan\n');
+    fs.writeFileSync(path.join(dir, 'IDM-07-CONTEXT.md'), '# Context\n');
+    gitCommit(tmpDir, 'fixture: idempotence test');
+
+    // First apply
+    const first = runUpgrade(tmpDir, '--apply');
+    assert.ok(first.success, `first apply failed: ${first.error || first.output}`);
+    const firstJson = parseJson(first);
+    assert.equal(firstJson.success, true);
+
+    // Commit the migration so tree is clean
+    gitCommit(tmpDir, 'first migration applied');
+
+    // Second apply must be no-op
+    const second = runUpgrade(tmpDir, '--apply');
+    assert.ok(second.success, `second apply failed: ${second.error || second.output}`);
+    const secondJson = parseJson(second);
+    assert.equal(secondJson.success, true);
+    assert.equal(secondJson.alreadyMigrated, true,
+      `second --apply must return alreadyMigrated: true; got: ${JSON.stringify(secondJson)}`);
+  });
 });
 
 // ─── D-22: detectConventionDrift predicate ──────────────────────────────
