@@ -1577,3 +1577,67 @@ describe('idempotence on canonical files + full artifact-type coverage (gaps #7/
     assert.ok(!fs.existsSync(path.join(newDir, '03.1-CONTEXT.md')), 'stale 03.1-CONTEXT.md must be gone');
   });
 });
+
+// ─── Install-level default convention (auto-prompt enabler) ──────────────────
+//
+// A gsd INSTALL can declare bracket as the expected convention via
+// GSD_DEFAULT_PHASE_ID_CONVENTION, so the drift gate auto-prompts migration the
+// first time gsd is invoked in any old-form repo — without per-repo opt-in.
+// Repos that set their own `phase_id_convention` win; the env var is only a
+// fallback. Test fixtures + upstream (no env var) keep opt-in behavior.
+describe('install-level default convention (GSD_DEFAULT_PHASE_ID_CONVENTION)', () => {
+  let tmpDir;
+  const ENV_KEY = 'GSD_DEFAULT_PHASE_ID_CONVENTION';
+  let savedEnv;
+  beforeEach(() => { tmpDir = createTempGitProject(); savedEnv = process.env[ENV_KEY]; });
+  afterEach(() => {
+    if (savedEnv === undefined) delete process.env[ENV_KEY]; else process.env[ENV_KEY] = savedEnv;
+    cleanup(tmpDir);
+  });
+
+  const { detectConventionDrift, resolvePhaseIdConvention } =
+    require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
+
+  test('resolver precedence: repo config wins; else env default; else null', () => {
+    delete process.env[ENV_KEY];
+    writeConfig(tmpDir, { project_code: 'GSD' }); // no phase_id_convention
+    assert.equal(resolvePhaseIdConvention(tmpDir), null, 'unset repo + no env → null (opt-in)');
+
+    process.env[ENV_KEY] = 'bracket';
+    assert.equal(resolvePhaseIdConvention(tmpDir), 'bracket', 'unset repo + env → env default');
+
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'legacy' });
+    assert.equal(resolvePhaseIdConvention(tmpDir), 'legacy', 'repo config wins over env default');
+  });
+
+  test('un-opted-in repo with old-form does NOT drift when no env default (opt-in preserved)', () => {
+    delete process.env[ENV_KEY];
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v2.0\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' }); // no convention
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: old-form, no opt-in, no env default');
+    assert.equal(detectConventionDrift(tmpDir).drifted, false,
+      'no env default → gate silent (D-09 opt-in preserved)');
+  });
+
+  test('install default = bracket → un-opted-in old-form repo DOES drift (auto-prompt)', () => {
+    process.env[ENV_KEY] = 'bracket';
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v2.0\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' }); // no convention — relies on install default
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: old-form, install default bracket');
+    const drift = detectConventionDrift(tmpDir);
+    assert.equal(drift.drifted, true, 'install default bracket + old-form → drifted (auto-prompt)');
+    assert.ok(/roadmap upgrade --convention bracket/.test(drift.command), 'prompts the migrate command');
+  });
+
+  test('install default = bracket → already-clean repo does NOT drift (no false prompt)', () => {
+    process.env[ENV_KEY] = 'bracket';
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v2.0\n\n### [GSD.02] 02: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    mkPhaseDir(tmpDir, 'GSD.02-02-foo');
+    gitCommit(tmpDir, 'fixture: already bracket, install default set');
+    assert.equal(detectConventionDrift(tmpDir).drifted, false,
+      'clean bracket repo → no drift even with install default set');
+  });
+});

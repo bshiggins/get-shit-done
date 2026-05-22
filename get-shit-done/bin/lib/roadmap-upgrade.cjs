@@ -60,6 +60,23 @@ function readPhaseIdConventionFromDisk(cwd) {
   }
 }
 
+// Resolve the effective phase-ID convention for a repo, applying the
+// install-level default fallback. Precedence:
+//   1. the repo's own `.planning/config.json` `phase_id_convention` (authoritative)
+//   2. the install-level default env var `GSD_DEFAULT_PHASE_ID_CONVENTION`
+//   3. null (un-opted-in — the drift gate stays silent, preserving D-09)
+//
+// The env-var fallback lets a gsd INSTALL declare "bracket is the expected
+// convention" so the drift gate auto-prompts migration the first time gsd is
+// invoked in any old-form repo — without per-repo opt-in. Test fixtures and
+// upstream users never set the var, so their behavior is unchanged (opt-in).
+function resolvePhaseIdConvention(cwd) {
+  const repoConvention = readPhaseIdConventionFromDisk(cwd);
+  if (repoConvention != null) return repoConvention;
+  const installDefault = (process.env.GSD_DEFAULT_PHASE_ID_CONVENTION || '').trim();
+  return installDefault || null;
+}
+
 function readProjectCodeFromDisk(cwd) {
   const p = path.join(cwd, '.planning', 'config.json');
   if (!fs.existsSync(p)) return '';
@@ -1336,9 +1353,13 @@ function cmdRoadmapUpgrade(cwd, args, raw) {
 // Pre-opt-in repos (no convention set) are tolerated per D-09.
 function detectConventionDrift(cwd) {
   try {
-    const currentConvention = readPhaseIdConventionFromDisk(cwd);
+    // Resolve convention with the install-level default fallback: a repo opts in
+    // via its own config, OR the install declares bracket as the default via
+    // GSD_DEFAULT_PHASE_ID_CONVENTION (so the gate auto-prompts migration on the
+    // first invoke in any old-form repo). Un-opted-in + no install default → silent.
+    const currentConvention = resolvePhaseIdConvention(cwd);
 
-    // D-09 + D-22: gate fires ONLY after opt-in to bracket convention.
+    // D-09 + D-22: gate fires ONLY when the effective convention is bracket.
     if (currentConvention !== 'bracket') {
       return { drifted: false };
     }
@@ -1376,7 +1397,10 @@ function detectConventionDrift(cwd) {
       'Phase ID naming drift detected:',
       ...lines,
       '',
-      'Run this to migrate (dry-run by default; add --apply to commit):',
+      'Migrate (dry-run by default; add --apply to commit), then verify:',
+      '  gsd-tools roadmap upgrade --convention bracket            # preview',
+      '  gsd-tools roadmap upgrade --convention bracket --apply    # migrate',
+      '  gsd-tools roadmap validate                                # check / clean',
     ].join('\n');
 
     return {
@@ -1415,4 +1439,6 @@ module.exports = {
   detectConventionDrift,
   // GSD-02.02 gap #1: exported for stderr-suppression regression test
   gitAwareRename,
+  // Install-level default convention resolver (auto-prompt enabler)
+  resolvePhaseIdConvention,
 };
