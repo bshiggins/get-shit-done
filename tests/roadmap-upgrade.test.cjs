@@ -1,7 +1,7 @@
 /**
  * GSD Tools Tests — roadmap upgrade migration tool
  *
- * Covers GSD-02.01-06 (D-10/D-11/D-12/D-13):
+ * Covers GSD-02.02-02 (bracket/Option-B retarget):
  *   1. happy path:        --apply renames dirs, rewrites headings + refs, sets config flag
  *   2. idempotent:        re-running on already-migrated project is a no-op
  *   3. dirty-tree:        --apply on uncommitted changes refuses; FS unchanged
@@ -9,6 +9,8 @@
  *   5. dry-run default:   no `--apply` returns preview JSON; FS unchanged
  *   6. sentinel skipped:  `Phase 999.1` entries (D-07 sentinel ranges) are not renamed
  *   7. path traversal:    guard rejects phase IDs containing `..`, `/`, `\\`, etc.
+ *   8. 3 input forms:     legacy dot, D-20 one-hyphen, Option-B bracket — all transform correctly
+ *   9. GSD-own edge case: bare-integer project dir (GSD-01-slug -> GSD.01-01-slug)
  *
  * All tests use `createTempGitProject()` per `tests/helpers.cjs` (Pitfall 6 —
  * never run migration tests against the live repo).
@@ -48,7 +50,7 @@ function gitCommit(tmpDir, msg = 'fixture') {
 }
 
 function runUpgrade(tmpDir, ...flags) {
-  return runGsdTools(['roadmap', 'upgrade', '--convention', 'milestone-prefixed', ...flags], tmpDir);
+  return runGsdTools(['roadmap', 'upgrade', '--convention', 'bracket', ...flags], tmpDir);
 }
 
 function parseJson(result) {
@@ -62,12 +64,13 @@ function parseJson(result) {
 
 // ─── Tests ──────────────────────────────────────────────────────────────
 
-describe('roadmap upgrade --convention milestone-prefixed', () => {
+describe('roadmap upgrade --convention bracket', () => {
   let tmpDir;
   beforeEach(() => { tmpDir = createTempGitProject(); });
   afterEach(() => { cleanup(tmpDir); });
 
-  test('happy path: --apply renames dirs, rewrites heading, sets config flag', () => {
+  test('happy path: --apply renames dirs, rewrites heading to bracket form, sets config flag', () => {
+    // Input: legacy bare-integer dir form + ROADMAP heading without bracket prefix
     writeRoadmap(tmpDir, '# Roadmap\n\n## v2.0\n\n### Phase 2: Foo\n\n### Phase 3: Bar\n');
     writeConfig(tmpDir, { project_code: 'GSD' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
@@ -79,30 +82,30 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     const json = parseJson(result);
     assert.equal(json.success, true);
     assert.ok(json.dirsRenamed >= 2, `expected >=2 dirs renamed, got ${json.dirsRenamed}`);
-    assert.equal(json.convention, 'milestone-prefixed');
+    assert.equal(json.convention, 'bracket');
 
-    // Verify FS state
-    // D-20: one-hyphen-then-dots — dir uses one hyphen after milestone integer
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-01-foo')), 'GSD-02-foo should be renamed to GSD-02-01-foo (one-hyphen form)');
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-03-01-bar')), 'GSD-03-bar should be renamed to GSD-03-01-bar (one-hyphen form)');
+    // Verify FS state: bracket form = GSD.MM-PP-slug (dot between project+milestone)
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-foo')), 'GSD-02-foo should be renamed to GSD.02-02-foo (bracket form)');
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.03-03-bar')), 'GSD-03-bar should be renamed to GSD.03-03-bar (bracket form)');
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-foo')), 'old GSD-02-foo should be gone');
 
-    // ROADMAP heading rewritten (D-20: one-hyphen separator; D-06: unpadded sub-index in ROADMAP)
+    // ROADMAP heading rewritten to bracket form (no "Phase" keyword, bracket prefix)
+    // Bare-integer Phase N → [GSD.NN] NN: Name (no sub-index suffix)
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
-    assert.match(roadmap, /### Phase 2-1:/);
-    assert.match(roadmap, /### Phase 3-1:/);
+    assert.match(roadmap, /### \[GSD\.02\] 02: Foo/);
+    assert.match(roadmap, /### \[GSD\.03\] 03: Bar/);
 
-    // Config flag set
+    // Config flag set to 'bracket'
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
-    assert.equal(cfg.phase_id_convention, 'milestone-prefixed');
+    assert.equal(cfg.phase_id_convention, 'bracket');
   });
 
-  test('idempotent: re-run on already-migrated project returns alreadyMigrated: true', () => {
-    // D-20: already-migrated uses one-hyphen form
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
-    mkPhaseDir(tmpDir, 'GSD-02-01-foo');
-    gitCommit(tmpDir, 'fixture: already migrated');
+  test('idempotent: re-run on already-migrated bracket project returns alreadyMigrated: true', () => {
+    // Already-migrated project uses bracket form throughout
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [GSD.02] 02-01: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
+    mkPhaseDir(tmpDir, 'GSD.02-02-foo');
+    gitCommit(tmpDir, 'fixture: already migrated to bracket');
 
     const result = runUpgrade(tmpDir, '--apply');
     assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
@@ -112,7 +115,7 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
 
     // Config flag unchanged
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
-    assert.equal(cfg.phase_id_convention, 'milestone-prefixed');
+    assert.equal(cfg.phase_id_convention, 'bracket');
   });
 
   test('dirty tree: --apply refuses when working tree has uncommitted changes', () => {
@@ -134,30 +137,25 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     // FS unchanged
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-foo')));
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
-    assert.notEqual(cfg.phase_id_convention, 'milestone-prefixed');
+    assert.notEqual(cfg.phase_id_convention, 'bracket');
   });
 
   test('rollback: mid-migration fault triggers atomic rollback to pre-migration state', () => {
-    // Inject fault: pre-create the rename target dir `GSD-03-01-bar` alongside
+    // Inject fault: pre-create the rename target dir `GSD.03-03-bar` alongside
     // the legacy `GSD-03-bar` source. The migration plans renames for both
-    // Phase 2 and Phase 3; the second (`git mv GSD-03-bar GSD-03-01-bar`) fails
+    // Phase 2 and Phase 3; the second (`git mv GSD-03-bar GSD.03-03-bar`) fails
     // because the destination already exists. The catch-block rolls back via
     // `git reset --hard <sentinel>`, restoring the first (already-completed)
     // rename of GSD-02-foo too. End state: pre-migration baseline.
-    // D-20: collision target is now the one-hyphen form `GSD-03-01-bar`.
     writeRoadmap(tmpDir,
       '# Roadmap\n\n### Phase 2: Foo\n\n### Phase 3: Bar\n'
     );
     writeConfig(tmpDir, { project_code: 'GSD' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     mkPhaseDir(tmpDir, 'GSD-03-bar');
-    // Collision target — a file (not a dir) at the rename destination. Git's
-    // `git mv source-dir dest-dir` will move source INTO dest if dest is a dir
-    // (surprising but documented), so we use a FILE at the dest path. `git mv
-    // source-dir dest-file` fails because the destination is a file, not a
-    // directory.
-    // D-20: collision target uses the one-hyphen form (not the old dot form).
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', 'GSD-03-01-bar'), 'collision sentinel');
+    // Collision target — a file (not a dir) at the rename destination.
+    // bracket collision target uses the bracket form GSD.03-03-bar
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', 'GSD.03-03-bar'), 'collision sentinel');
     gitCommit(tmpDir, 'fixture: rollback bait (file at rename destination)');
 
     // Capture pre-migration ROADMAP + dir set for rollback verification
@@ -168,14 +166,14 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     assert.equal(json.success, false, `expected success=false, got: ${JSON.stringify(json)}`);
     assert.ok(json.rolledBackTo, `expected rolledBackTo in payload, got ${JSON.stringify(json)}`);
 
-    // FS rolled back: both legacy dirs restored, no .01-foo dir, config flag unset,
+    // FS rolled back: both legacy dirs restored, no bracket dir, config flag unset,
     // ROADMAP content matches baseline.
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-foo')), 'rollback should restore GSD-02-foo');
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-03-bar')), 'rollback should restore GSD-03-bar');
     const roadmapAfter = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
     assert.equal(roadmapAfter, roadmapBefore, 'ROADMAP.md should be restored to pre-migration content');
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
-    assert.notEqual(cfg.phase_id_convention, 'milestone-prefixed');
+    assert.notEqual(cfg.phase_id_convention, 'bracket');
   });
 
   test('dry-run default: bare invocation returns preview, mutates nothing', () => {
@@ -197,10 +195,10 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
 
     // FS unchanged
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-foo')));
-    // D-20: target one-hyphen form (not dot form)
-    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-01-foo')));
+    // bracket target should NOT exist yet
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-foo')));
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
-    assert.notEqual(cfg.phase_id_convention, 'milestone-prefixed');
+    assert.notEqual(cfg.phase_id_convention, 'bracket');
   });
 
   test('sentinel skipped: Phase 999.1 backlog entries are not renamed (D-07)', () => {
@@ -217,20 +215,23 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     const json = parseJson(result);
     assert.equal(json.success, true);
 
-    // D-20: non-sentinel renamed to one-hyphen form; sentinel left alone
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-01-foo')), 'non-sentinel should migrate to GSD-02-01-foo (one-hyphen form)');
+    // bracket: non-sentinel renamed to bracket form; sentinel left alone
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-foo')), 'non-sentinel should migrate to GSD.02-02-foo (bracket form)');
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-999.1-backlog')), 'sentinel phase dir should NOT be renamed');
 
-    // ROADMAP heading for sentinel unchanged; non-sentinel gets hyphen form
+    // ROADMAP heading for sentinel unchanged; non-sentinel gets bracket form
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
     assert.match(roadmap, /### Phase 999\.1: Backlog/);
-    assert.match(roadmap, /### Phase 2-1: Foo/);
+    // bracket heading has no "Phase" keyword; bare Phase 2 → [GSD.02] 02
+    assert.match(roadmap, /### \[GSD\.02\] 02: Foo/);
   });
 
-  test('[D-20] deep-decomp: Phase 2.4.3 migrates to Phase 2-04.03 (one hyphen + dot)', () => {
+  test('deep-decomp: Phase 2.4.3 migrates to bracket form [TEST.02] 02-04.03', () => {
     // The critical deep-decomp test per plan acceptance criteria.
-    // The output ROADMAP heading must use hyphen for FIRST sep only.
-    // Deep dir migrates: CK-02.4.3-x → CK-02-04.03-x (one hyphen).
+    // Option-B bracket form: CK-02.4.3-x -> CK.02-02-04.03-x is NOT correct —
+    // the milestone stays as the FIRST segment, phase token is the remainder.
+    // Input: legacy all-dot CK-02.4.3-x, ROADMAP heading Phase 2.4.3:
+    // Output dir: CK.02-04.03-deep (bracket form), heading: [TEST.02] 04.03: Deep
     writeRoadmap(tmpDir,
       '# Roadmap\n\n### Phase 2: Foo\n\n### Phase 2.4.3: Deep\n'
     );
@@ -244,25 +245,27 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     const json = parseJson(result);
     assert.equal(json.success, true);
 
-    // Deep dir renamed to one-hyphen-then-dot form (NOT 02-04-03)
-    const deepDir = path.join(tmpDir, '.planning', 'phases', 'TEST-02-04.03-deep');
-    assert.ok(fs.existsSync(deepDir), `expected TEST-02-04.03-deep (one hyphen), but not found`);
-    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'TEST-02-04-03-deep')), 'must NOT produce double-hyphen TEST-02-04-03-deep');
+    // Deep dir renamed to bracket form: TEST.02-04.03-deep
+    const deepDir = path.join(tmpDir, '.planning', 'phases', 'TEST.02-04.03-deep');
+    assert.ok(fs.existsSync(deepDir), `expected TEST.02-04.03-deep (bracket form), but not found`);
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'TEST-02-04.03-deep')), 'must NOT produce old-hyphen TEST-02-04.03-deep');
 
-    // ROADMAP heading uses one-hyphen-unpadded form (D-06 + D-20)
+    // ROADMAP heading uses bracket form (no "Phase" keyword)
+    // Phase 2.4.3 → milestone=02, phase token=04.03 → [TEST.02] 04.03: Deep
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
-    assert.match(roadmap, /### Phase 2-04\.03: Deep/, 'ROADMAP heading must be Phase 2-04.03 (one hyphen)');
-    assert.ok(!roadmap.includes('Phase 2-04-03'), 'ROADMAP must NOT contain double-hyphen Phase 2-04-03');
+    assert.match(roadmap, /### \[TEST\.02\] 04\.03: Deep/, 'ROADMAP heading must be bracket form [TEST.02] 04.03: Deep');
+    assert.ok(!roadmap.includes('Phase 2-04.03'), 'ROADMAP must NOT contain old D-20 Phase 2-04.03');
+    assert.ok(!roadmap.includes('Phase 2.4.3'), 'ROADMAP must NOT retain legacy Phase 2.4.3');
   });
 
   test('path traversal guard rejects phase IDs containing ".." / "/" / "\\"', () => {
     // Unit-test the guard function directly — a malformed phase ID can't
     // reach `git mv` through normal fixture input because the ROADMAP heading
-    // regex `Phase \d+[A-Z]?(?:\.\d+)*` rejects non-numeric tokens. Test the
-    // guard at its origin so the mitigation has explicit coverage (T-2.01-06-01).
+    // regex rejects non-numeric tokens. Test the guard at its origin so the
+    // mitigation has explicit coverage (T-2.01-06-01).
     const { isValidPhaseId } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
     assert.equal(typeof isValidPhaseId, 'function', 'isValidPhaseId must be exported');
-    // D-20: one-hyphen forms are also valid phase IDs for the guard
+    // bracket form and legacy forms are valid phase IDs for the guard
     assert.equal(isValidPhaseId('2-01'), true);
     assert.equal(isValidPhaseId('2.01'), true);
     assert.equal(isValidPhaseId('999.1'), true);
@@ -272,6 +275,120 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     assert.equal(isValidPhaseId('2\\3'), false);
     assert.equal(isValidPhaseId(''), false);
     assert.equal(isValidPhaseId('2; rm -rf /'), false);
+  });
+
+  // ─── Bracket/Option-B form: 3 input forms ─────────────────────────────
+
+  test('[bracket] 3 input forms: all transform to Option-B bracket form', () => {
+    // Test that the migrator handles all 3 input forms correctly:
+    //   1. legacy dot form: CK-02.02-slug -> CK.02-02-slug
+    //   2. D-20 one-hyphen form: CK-02-02.01-slug -> CK.02-02.01-slug
+    //   3. Option-B target: CK.02-02.01-slug -> no-op (idempotent)
+    const { padPhaseId, parsePhaseDirName } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
+
+    // padPhaseId acceptance criteria from plan:
+    // CK-02.02 -> CK.02-02
+    assert.equal(padPhaseId('CK-02.02'), 'CK.02-02',
+      'legacy dot CK-02.02 should become CK.02-02 (bracket form)');
+
+    // CK-02-02.01 -> CK.02-02.01
+    assert.equal(padPhaseId('CK-02-02.01'), 'CK.02-02.01',
+      'D-20 one-hyphen CK-02-02.01 should become CK.02-02.01 (bracket form)');
+
+    // CK.02-02.01 -> CK.02-02.01 (idempotent)
+    assert.equal(padPhaseId('CK.02-02.01'), 'CK.02-02.01',
+      'Option-B CK.02-02.01 should remain unchanged (idempotent)');
+
+    // parsePhaseDirName must parse all 3 forms
+    // Form 1: legacy dot
+    const p1 = parsePhaseDirName('CK-02.02-myslug');
+    assert.ok(p1, 'should parse legacy dot dir CK-02.02-myslug');
+    assert.equal(p1.projectCode, 'CK');
+    assert.equal(p1.slug, 'myslug');
+
+    // Form 2: D-20 one-hyphen
+    const p2 = parsePhaseDirName('CK-02-02.01-myslug');
+    assert.ok(p2, 'should parse D-20 one-hyphen dir CK-02-02.01-myslug');
+    assert.equal(p2.projectCode, 'CK');
+    assert.equal(p2.slug, 'myslug');
+
+    // Form 3: Option-B bracket
+    const p3 = parsePhaseDirName('CK.02-02.01-myslug');
+    assert.ok(p3, 'should parse bracket dir CK.02-02.01-myslug');
+    assert.equal(p3.projectCode, 'CK');
+    assert.equal(p3.slug, 'myslug');
+  });
+
+  test('[bracket] --apply writes phase_id_convention: bracket to config.json', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: convention write test');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true);
+
+    const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
+    assert.equal(cfg.phase_id_convention, 'bracket',
+      `--apply must write 'bracket' to phase_id_convention, got: ${cfg.phase_id_convention}`);
+  });
+
+  test('[bracket] GSD-own bare-integer edge case: GSD-01-banners-slug -> GSD.01-01-banners-slug', () => {
+    // GSD's own dirs use bare-integer phase IDs (GSD-01-foo, GSD-02-bar, ...).
+    // These are project-prefixed bare-integer phases with no milestone dot.
+    // The migrator should map the bare integer to its milestone, producing GSD.01-01-banners-slug.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 1: Banners\n\n### Phase 2: Auth\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    mkPhaseDir(tmpDir, 'GSD-01-banners');
+    mkPhaseDir(tmpDir, 'GSD-02-auth');
+    gitCommit(tmpDir, 'fixture: GSD-own bare-integer dirs');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true);
+
+    // GSD-01-banners -> GSD.01-01-banners (bare integer 1 -> milestone 01, phase 01)
+    assert.ok(
+      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.01-01-banners')),
+      'GSD-01-banners should be renamed to GSD.01-01-banners (bracket form)'
+    );
+    assert.ok(
+      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-auth')),
+      'GSD-02-auth should be renamed to GSD.02-02-auth (bracket form)'
+    );
+    assert.ok(
+      !fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-01-banners')),
+      'old GSD-01-banners should be gone'
+    );
+  });
+
+  test('[bracket] idempotent on double --apply: second run returns alreadyMigrated: true', () => {
+    // After first --apply, the project is fully in bracket form.
+    // Second --apply on the same project must be a no-op.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: double apply test');
+
+    // First apply
+    const first = runUpgrade(tmpDir, '--apply');
+    assert.ok(first.success, `first apply failed: ${first.error || first.output}`);
+    const firstJson = parseJson(first);
+    assert.equal(firstJson.success, true);
+
+    // git commit the first apply so tree is clean for second apply
+    gitCommit(tmpDir, 'first migration applied');
+
+    // Second apply must be no-op
+    const second = runUpgrade(tmpDir, '--apply');
+    assert.ok(second.success, `second apply failed: ${second.error || second.output}`);
+    const secondJson = parseJson(second);
+    assert.equal(secondJson.success, true);
+    assert.equal(secondJson.alreadyMigrated, true,
+      `second --apply on bracket project must return alreadyMigrated: true, got: ${JSON.stringify(secondJson)}`);
   });
 
   // ─── Task 1 (GSD-02.01-12): Wave frontmatter retrofit + deprecated config-key removal ─
@@ -288,11 +405,10 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
   }
 
   test('[D-23] wave retrofit: PLAN.md lacking wave: gets wave: 1 inserted (dry-run preview + --apply)', () => {
-    // RED: computeMigrationPlan should return frontmatterEdits array containing
-    // the wave retrofit action; dry-run preview exposes it; --apply writes the key.
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
-    writeConfig(tmpDir, { project_code: 'TEST', phase_id_convention: 'milestone-prefixed' });
-    writePlanMd(tmpDir, 'TEST-02-01-foo', '02-01-01-PLAN.md', {}); // no wave
+    // Already-migrated bracket project with a plan that lacks wave:
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [GSD.02] 02-01: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
+    writePlanMd(tmpDir, 'GSD.02-02-01-foo', '02-01-01-PLAN.md', {}); // no wave
     gitCommit(tmpDir, 'fixture: plan missing wave');
 
     // Dry-run must include frontmatterEdits in preview
@@ -310,7 +426,7 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     assert.equal(edit.value, 1, 'edit value must be 1');
 
     // FS still unchanged after dry-run
-    const content = fs.readFileSync(path.join(tmpDir, '.planning', 'phases', 'TEST-02-01-foo', '02-01-01-PLAN.md'), 'utf8');
+    const content = fs.readFileSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-01-foo', '02-01-01-PLAN.md'), 'utf8');
     assert.ok(!content.includes('wave:'), 'PLAN.md must NOT have wave: after dry-run');
 
     // --apply writes the wave key
@@ -318,7 +434,7 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     assert.ok(applyResult.success, `apply failed: ${applyResult.error || applyResult.output}`);
     const applyJson = parseJson(applyResult);
     assert.equal(applyJson.success, true);
-    const applied = fs.readFileSync(path.join(tmpDir, '.planning', 'phases', 'TEST-02-01-foo', '02-01-01-PLAN.md'), 'utf8');
+    const applied = fs.readFileSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-01-foo', '02-01-01-PLAN.md'), 'utf8');
     assert.match(applied, /^wave: 1$/m, 'PLAN.md must contain wave: 1 after --apply');
   });
 
@@ -327,9 +443,9 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     // When all plans already have wave: and no other migration is needed, the
     // migrator may return alreadyMigrated:true (planIsEmpty path) OR dryRun:true
     // with empty frontmatterEdits. Both are correct — accept either.
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
-    writeConfig(tmpDir, { project_code: 'TEST', phase_id_convention: 'milestone-prefixed' });
-    writePlanMd(tmpDir, 'TEST-02-01-foo', '02-01-01-PLAN.md', { wave: 2 });
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [GSD.02] 02-01: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
+    writePlanMd(tmpDir, 'GSD.02-02-01-foo', '02-01-01-PLAN.md', { wave: 2 });
     gitCommit(tmpDir, 'fixture: plan with wave already present');
 
     const result = runUpgrade(tmpDir);
@@ -348,15 +464,14 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
   });
 
   test('[D-23] deprecated config-key removal: quick_branch_template removed on --apply', () => {
-    // RED: computeMigrationPlan should record quick_branch_template removal;
-    // dry-run shows it; --apply removes it from config.json.
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
+    // Already-migrated bracket project with deprecated config key
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [GSD.02] 02-01: Foo\n');
     writeConfig(tmpDir, {
-      project_code: 'TEST',
-      phase_id_convention: 'milestone-prefixed',
+      project_code: 'GSD',
+      phase_id_convention: 'bracket',
       quick_branch_template: 'feat/{slug}',  // deprecated top-level key
     });
-    mkPhaseDir(tmpDir, 'TEST-02-01-foo');
+    mkPhaseDir(tmpDir, 'GSD.02-02-01-foo');
     gitCommit(tmpDir, 'fixture: config with deprecated key');
 
     // Dry-run must include configKeyRemovals in preview
@@ -379,16 +494,16 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     assert.equal(applyJson.success, true);
     const after = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
     assert.equal(after.quick_branch_template, undefined, 'quick_branch_template must be removed by --apply');
-    assert.equal(after.phase_id_convention, 'milestone-prefixed', 'phase_id_convention must remain');
+    assert.equal(after.phase_id_convention, 'bracket', 'phase_id_convention must remain as bracket');
   });
 
   test('[D-23] deprecated config-key removal: config without deprecated keys is untouched', () => {
     // A config.json without quick_branch_template should have no configKeyRemovals.
     // When convention is already set and nothing else needs migrating, the migrator
     // returns alreadyMigrated:true (planIsEmpty). Both paths are correct.
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
-    writeConfig(tmpDir, { project_code: 'TEST', phase_id_convention: 'milestone-prefixed' });
-    mkPhaseDir(tmpDir, 'TEST-02-01-foo');
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [GSD.02] 02-01: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
+    mkPhaseDir(tmpDir, 'GSD.02-02-01-foo');
     gitCommit(tmpDir, 'fixture: clean config');
 
     const result = runUpgrade(tmpDir);
@@ -407,8 +522,6 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
   // ─── Task 2 (GSD-02.01-12): Orphan SUMMARY slug matching ─────────────────
 
   // Helper: write a matched PLAN + orphan SUMMARY pair in a phase dir.
-  // planBasename: e.g. '2-6-01-utilities-PLAN.md'
-  // summaryBasename: e.g. '2-6-01-SUMMARY.md' (orphan — no slug)
   function writePlanSummaryPair(tmpDir, phaseDirName, planBasename, summaryBasename) {
     const dir = path.join(tmpDir, '.planning', 'phases', phaseDirName);
     fs.mkdirSync(dir, { recursive: true });
@@ -418,13 +531,12 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
   }
 
   test('[D-23] orphan SUMMARY: slug-mismatch SUMMARY is renamed to match PLAN slug', () => {
-    // RED: given `2-6-01-utilities-PLAN.md` and orphan `2-6-01-SUMMARY.md`,
-    // the migrator must schedule a rename of the SUMMARY to `2-6-01-utilities-SUMMARY.md`.
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-6: Utilities\n');
-    writeConfig(tmpDir, { project_code: 'CK' });
+    // In bracket form, dirs are CK.02-06-utilities
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [CK.02] 02-06: Utilities\n');
+    writeConfig(tmpDir, { project_code: 'CK', phase_id_convention: 'bracket' });
     writePlanSummaryPair(
       tmpDir,
-      'CK-02-06-utilities',
+      'CK.02-02-06-utilities',
       '2-6-01-utilities-PLAN.md',  // PLAN has slug
       '2-6-01-SUMMARY.md',          // SUMMARY is orphan (no slug)
     );
@@ -446,19 +558,17 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     assert.ok(applyResult.success, `apply failed: ${applyResult.error || applyResult.output}`);
     const applyJson = parseJson(applyResult);
     assert.equal(applyJson.success, true);
-    const phaseDir = path.join(tmpDir, '.planning', 'phases', 'CK-02-06-utilities');
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', 'CK.02-02-06-utilities');
     assert.ok(fs.existsSync(path.join(phaseDir, '2-6-01-utilities-SUMMARY.md')), 'renamed SUMMARY must exist');
     assert.ok(!fs.existsSync(path.join(phaseDir, '2-6-01-SUMMARY.md')), 'orphan SUMMARY must be gone');
   });
 
   test('[D-23] orphan SUMMARY: SUMMARY slug already matches PLAN — no rename (idempotent)', () => {
-    // RED: when SUMMARY slug already matches, internalFileRenames must not
-    // include a rename for this SUMMARY.
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-6: Utilities\n');
-    writeConfig(tmpDir, { project_code: 'CK' });
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [CK.02] 02-06: Utilities\n');
+    writeConfig(tmpDir, { project_code: 'CK', phase_id_convention: 'bracket' });
     writePlanSummaryPair(
       tmpDir,
-      'CK-02-06-utilities',
+      'CK.02-02-06-utilities',
       '2-6-01-utilities-PLAN.md',
       '2-6-01-utilities-SUMMARY.md', // already has slug — idempotent
     );
@@ -473,14 +583,12 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
   });
 
   test('[D-23] orphan SUMMARY: phase-level rollup SUMMARY with no matching PLAN is left alone', () => {
-    // RED: a SUMMARY file that has no matching PLAN (e.g. a phase-level rollup)
-    // must NOT be renamed. Finding #6 is deferred.
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
-    writeConfig(tmpDir, { project_code: 'TEST' });
-    const dir = path.join(tmpDir, '.planning', 'phases', 'TEST-02-01-foo');
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [GSD.02] 02-01: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
+    const dir = path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-01-foo');
     fs.mkdirSync(dir, { recursive: true });
     // Only a rollup SUMMARY, no PLAN file
-    fs.writeFileSync(path.join(dir, 'TEST-02-01-foo-SUMMARY.md'), '# Phase Rollup\n');
+    fs.writeFileSync(path.join(dir, 'GSD.02-02-01-foo-SUMMARY.md'), '# Phase Rollup\n');
     gitCommit(tmpDir, 'fixture: rollup summary only');
 
     const result = runUpgrade(tmpDir, '--apply');
@@ -488,11 +596,11 @@ describe('roadmap upgrade --convention milestone-prefixed', () => {
     const json = parseJson(result);
     assert.equal(json.success, true);
     // Rollup SUMMARY must still exist unchanged
-    assert.ok(fs.existsSync(path.join(dir, 'TEST-02-01-foo-SUMMARY.md')), 'rollup SUMMARY must not be renamed');
+    assert.ok(fs.existsSync(path.join(dir, 'GSD.02-02-01-foo-SUMMARY.md')), 'rollup SUMMARY must not be renamed');
   });
 });
 
-// ─── Task 1 (GSD-02.01-14): detectConventionDrift predicate ──────────────
+// ─── D-22: detectConventionDrift predicate ──────────────────────────────
 
 describe('detectConventionDrift', () => {
   let tmpDir;
@@ -500,11 +608,11 @@ describe('detectConventionDrift', () => {
   afterEach(() => { cleanup(tmpDir); });
 
   test('[D-22] drifted repo: returns { drifted: true, summary, command }', () => {
-    // A repo that opted into milestone-prefixed but still has legacy phase IDs = drift (D-22)
+    // A repo that opted into bracket convention but still has legacy phase IDs = drift
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
-    gitCommit(tmpDir, 'fixture: legacy phase IDs');
+    gitCommit(tmpDir, 'fixture: legacy phase IDs with bracket convention set');
 
     const { detectConventionDrift } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
     assert.equal(typeof detectConventionDrift, 'function', 'detectConventionDrift must be exported');
@@ -513,17 +621,17 @@ describe('detectConventionDrift', () => {
     assert.equal(result.drifted, true, 'drifted repo should return drifted: true');
     assert.ok(typeof result.summary === 'string' && result.summary.length > 0, 'summary must be a non-empty string');
     assert.ok(
-      result.command === 'gsd-tools roadmap upgrade --convention milestone-prefixed',
-      `command must be exact recovery invocation, got: ${result.command}`
+      result.command === 'gsd-tools roadmap upgrade --convention bracket',
+      `command must be exact bracket recovery invocation, got: ${result.command}`
     );
   });
 
   test('[D-22] canonical repo: returns { drifted: false }', () => {
-    // A repo already on milestone-prefixed convention with no migration work needed
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
-    mkPhaseDir(tmpDir, 'GSD-02-01-foo');
-    gitCommit(tmpDir, 'fixture: already canonical');
+    // A repo already on bracket convention with no migration work needed
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [GSD.02] 02-01: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
+    mkPhaseDir(tmpDir, 'GSD.02-02-foo');
+    gitCommit(tmpDir, 'fixture: already canonical bracket');
 
     const { detectConventionDrift } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
     const result = detectConventionDrift(tmpDir);
@@ -534,7 +642,7 @@ describe('detectConventionDrift', () => {
 
   test('[D-22] detectConventionDrift is READ-ONLY — does not mutate the repo', () => {
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: drift pre-check');
 
@@ -559,18 +667,30 @@ describe('detectConventionDrift', () => {
     const status = execSync('git status --porcelain', { cwd: tmpDir, encoding: 'utf8' }).trim();
     assert.equal(status, '', 'git working tree must be clean after detectConventionDrift');
   });
+
+  test('[D-22] repo with no convention set (legacy): drifted: false (D-09 opt-in posture)', () => {
+    // Pre-opt-in repos (no phase_id_convention in config) must NOT trigger the drift gate.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' }); // no phase_id_convention
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: legacy repo no convention');
+
+    const { detectConventionDrift } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
+    const result = detectConventionDrift(tmpDir);
+    assert.equal(result.drifted, false, 'legacy repo without convention set must not trigger drift gate');
+  });
 });
 
-// ─── Task 2 (GSD-02.01-14): pre-dispatch drift gate in gsd-tools.cjs ─────
+// ─── Pre-dispatch drift gate in gsd-tools.cjs ─────────────────────────────
 
 describe('pre-dispatch drift gate', () => {
   let tmpDir;
   beforeEach(() => { tmpDir = createTempGitProject(); });
   afterEach(() => { cleanup(tmpDir); });
 
-  test('[D-22] drifted repo: non-recovery command is blocked with recovery command in output', () => {
+  test('[D-22] drifted repo: non-recovery command is blocked with bracket recovery command in output', () => {
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: drift for gate test');
 
@@ -580,20 +700,20 @@ describe('pre-dispatch drift gate', () => {
 
     const combined = (result.output || '') + (result.error || '');
     assert.ok(
-      combined.includes('gsd-tools roadmap upgrade --convention milestone-prefixed'),
-      `output must contain recovery command, got: ${combined}`
+      combined.includes('gsd-tools roadmap upgrade --convention bracket'),
+      `output must contain bracket recovery command, got: ${combined}`
     );
   });
 
-  test('[D-22] drifted repo: recovery command (roadmap upgrade) is NOT blocked', () => {
+  test('[D-22] drifted repo: recovery command (roadmap upgrade --convention bracket) is NOT blocked', () => {
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: drift for recovery exempt test');
 
-    // `roadmap upgrade` dry-run — must not be blocked
+    // `roadmap upgrade --convention bracket` dry-run — must not be blocked
     const result = runGsdTools(
-      ['roadmap', 'upgrade', '--convention', 'milestone-prefixed'],
+      ['roadmap', 'upgrade', '--convention', 'bracket'],
       tmpDir
     );
     assert.ok(result.success, `roadmap upgrade must not be blocked on drifted repo; got: ${result.error || result.output}`);
@@ -607,14 +727,13 @@ describe('pre-dispatch drift gate', () => {
 
   test('[D-22] drifted repo: recovery command (roadmap validate) is NOT blocked', () => {
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: drift for validate exempt test');
 
     // `roadmap validate` — must not be blocked
     const result = runGsdTools(['roadmap', 'validate'], tmpDir);
     // validate may succeed or return warnings, but must not be blocked by the gate
-    // The key assertion: if it fails, it's not because of the drift gate
     const combined = (result.output || '') + (result.error || '');
     assert.ok(
       !combined.includes('Phase ID naming drift detected'),
@@ -623,23 +742,23 @@ describe('pre-dispatch drift gate', () => {
   });
 
   test('[D-22] canonical repo: no command is blocked', () => {
-    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2-1: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
-    mkPhaseDir(tmpDir, 'GSD-02-01-foo');
-    gitCommit(tmpDir, 'fixture: canonical for gate passthrough test');
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [GSD.02] 02-01: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
+    mkPhaseDir(tmpDir, 'GSD.02-02-foo');
+    gitCommit(tmpDir, 'fixture: canonical bracket for gate passthrough test');
 
     // `state json` in a canonical repo — must pass through
     const result = runGsdTools(['state', 'json'], tmpDir);
     const combined = (result.output || '') + (result.error || '');
     assert.ok(
       !combined.includes('Phase ID naming drift detected'),
-      `canonical repo must not trigger gate, got: ${combined}`
+      `canonical bracket repo must not trigger gate, got: ${combined}`
     );
   });
 
   test('[D-22] drifted repo: blocked command leaves repo UNMODIFIED', () => {
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n');
-    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'milestone-prefixed' });
+    writeConfig(tmpDir, { project_code: 'GSD', phase_id_convention: 'bracket' });
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     gitCommit(tmpDir, 'fixture: drift repo for unmodified test');
 
