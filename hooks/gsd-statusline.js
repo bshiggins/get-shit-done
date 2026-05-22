@@ -284,12 +284,12 @@ function formatGsdState(s) {
     const bar = renderProgressBar(s.percent);
 
     // D-19: mismatch glyph — append ` ⚠` when derived milestone ≠ declared milestone (both non-null).
-    // Only check when phaseId is a D-20 convention ID: starts with an integer milestone prefix
-    // followed by a HYPHEN (e.g. '2-01', '2-04.03'). This anchors on the D-20 separator rule —
-    // older dot-decimal IDs like '4.5' are not convention IDs and are excluded to avoid
-    // false-positive mismatches in pre-convention projects.
+    // Retargeted to bracket/Option-B form: phase token is all-dot (e.g. '02.02') with an optional
+    // plan suffix ('02.02-01'). The regex /^\d+(\.\d+)?(-\d+)?$/ validates the bracket token shape;
+    // s.projectCode is the CONVENTION GATE — without it we cannot distinguish bracket IDs from
+    // legacy dot-decimal IDs like '4.5' that must be excluded to avoid false-positive mismatches.
     let mismatchGlyph = '';
-    if (getMilestoneFromPhaseId && phaseId && s.milestone && /^\d+-/.test(String(phaseId))) {
+    if (getMilestoneFromPhaseId && phaseId && s.milestone && s.projectCode && /^\d+(\.\d+)?(-\d+)?$/.test(String(phaseId))) {
       try {
         const derived = getMilestoneFromPhaseId(phaseId);
         if (derived !== null && derived !== s.milestone) {
@@ -311,19 +311,29 @@ function formatGsdState(s) {
     // stage = whichever lifecycle status was written by the orchestrator
     //   (discussing / planning / executing / verifying)
     const stage = s.status || '';
-    // D-26a: convention token `[{PROJECT_CODE}] {MM-NN}` via getPhaseDisplayLabel.
-    // Only apply when activePhase is a D-20 hyphen-convention ID (^\d+-) and projectCode is set.
-    // Falls back to pre-convention `Phase ${s.activePhase}` when helper absent, projectCode missing,
-    // or phase ID is in a pre-convention dot-decimal form (e.g. '4.5' from older projects).
+    // D-26a: bracket convention token `[{PROJECT_CODE}.{MM}] {phase}` via getPhaseDisplayLabel.
+    // Retargeted from D-20 to bracket/Option-B form. s.projectCode is the CONVENTION GATE (same
+    // reasoning as D-19 guard above). The bracket phase token is all-dot with optional plan suffix
+    // (e.g. '02.02', '02.02-01') — /^\d+(\.\d+)?(-\d+)?$/ validates the shape.
+    // Call passes `${s.projectCode}.${milestoneInt}` (e.g. 'GSD.02') so getPhaseDisplayLabel can
+    // emit `[GSD.02] 02.02` — BLOCKER 2: bare s.projectCode would lose the milestone from the bracket.
+    // milestoneInt is re-derived from s.milestone using the same extraction as the milestone-segment
+    // block above (String(s.milestone).match(/(\d+)/) → padStart). Falls back to bare phase ID
+    // (no "Phase" word per the one-canonical-form rule) when helper absent, projectCode missing,
+    // milestone unparseable, or phase ID doesn't match the bracket token shape.
     let phaseLabel;
-    if (getPhaseDisplayLabel && s.projectCode && /^\d+-/.test(String(s.activePhase))) {
-      try {
-        phaseLabel = getPhaseDisplayLabel(s.activePhase, s.projectCode);
-      } catch (e) {
-        phaseLabel = null;
+    if (getPhaseDisplayLabel && s.projectCode && s.milestone && /^\d+(\.\d+)?(-\d+)?$/.test(String(s.activePhase))) {
+      const milMatch = String(s.milestone).match(/(\d+)/);
+      if (milMatch) {
+        const milInt = milMatch[1].padStart(2, '0');
+        try {
+          phaseLabel = getPhaseDisplayLabel(s.activePhase, `${s.projectCode}.${milInt}`);
+        } catch (e) {
+          phaseLabel = null;
+        }
       }
     }
-    const phaseToken = phaseLabel || `Phase ${s.activePhase}`;
+    const phaseToken = phaseLabel || String(s.activePhase);
     parts.push(stage ? `${phaseToken} ${stage}` : phaseToken);
   } else if (s.nextAction && phasesStr) {
     // Scene 2: idle + a recommended next command is visible to the user.
