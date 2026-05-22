@@ -1684,3 +1684,100 @@ describe('install-level default convention (GSD_DEFAULT_PHASE_ID_CONVENTION)', (
     );
   });
 });
+
+// ─── Finding #1: project_code inference (design-desk: config project_code unset) ──
+//
+// When `.planning/config.json` has no `project_code`, the migrator previously
+// emitted brackets with an EMPTY project segment (`### 02: Foo`, dir `02-foo`),
+// silently dropping the `[DD.01]` identity. For a zero-touch repo-open migration
+// the migrator must INFER project_code via a prefix-first cascade:
+//   1. existing phase-dir prefix (`DD-01-…` or `DD.01-…`)  → strongest signal
+//   2. initials of the repo dir name (`design-desk` → DD)
+//   3. git remote slug initials
+//   4. else null → caller prompts
+// The resolved code is written back to config.json so it persists.
+describe('roadmap upgrade — project_code inference (finding #1)', () => {
+  const {
+    deriveCodeFromDirPrefix,
+    deriveCodeFromRepoName,
+    deriveCodeFromGitRemote,
+  } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
+
+  describe('deriveCodeFromDirPrefix (pure)', () => {
+    test('picks an uppercase prefix from a D-20 one-hyphen dir', () => {
+      assert.equal(deriveCodeFromDirPrefix(['01-foo', 'DD-01-bar']), 'DD');
+    });
+    test('picks an uppercase prefix from a bracket dot-form dir', () => {
+      assert.equal(deriveCodeFromDirPrefix(['CK.02-01-foo']), 'CK');
+    });
+    test('returns the most common prefix when several disagree', () => {
+      assert.equal(deriveCodeFromDirPrefix(['DD-01-a', 'DD-02-b', 'XX-03-c']), 'DD');
+    });
+    test('returns empty when no dir carries an uppercase prefix', () => {
+      assert.equal(deriveCodeFromDirPrefix(['01-foo', '02-bar']), '');
+    });
+  });
+
+  describe('deriveCodeFromRepoName (pure)', () => {
+    test('multi-word repo → initials, uppercased', () => {
+      assert.equal(deriveCodeFromRepoName('design-desk'), 'DD');
+      assert.equal(deriveCodeFromRepoName('get-shit-done'), 'GSD');
+      assert.equal(deriveCodeFromRepoName('uc-planner'), 'UP');
+    });
+    test('single-word repo → first chars uppercased (best-effort fallback)', () => {
+      assert.equal(deriveCodeFromRepoName('carekit'), 'CARE');
+    });
+    test('strips a trailing tmp-style hex suffix before deriving', () => {
+      // createTempGitProject('design-desk-') yields design-desk-AbC123; the random
+      // suffix must not pollute the derived code.
+      assert.equal(deriveCodeFromRepoName('design-desk-AbC123'), 'DD');
+    });
+  });
+
+  describe('deriveCodeFromGitRemote (reads git)', () => {
+    test('returns empty for a repo with no remote', () => {
+      const tmpDir = createTempGitProject();
+      try {
+        assert.equal(deriveCodeFromGitRemote(tmpDir), '');
+      } finally {
+        cleanup(tmpDir);
+      }
+    });
+  });
+
+  describe('end-to-end: prefix-first inference + write-back', () => {
+    let tmpDir;
+    beforeEach(() => { tmpDir = createTempGitProject(); });
+    afterEach(() => { cleanup(tmpDir); });
+
+    test('config has no project_code → infers from existing dir prefix, emits bracket, persists to config', () => {
+      // Half-migrated repo: one dir already bracketed (the prefix signal), one legacy
+      // dir still to migrate, and a config that lost its project_code.
+      writeRoadmap(tmpDir, '# Roadmap\n\n## v1.0\n\n### Phase 2: Foo\n');
+      writeConfig(tmpDir, {}); // NO project_code
+      mkPhaseDir(tmpDir, 'DD.01-09-seed');   // already-bracket → prefix signal 'DD', skipped
+      mkPhaseDir(tmpDir, '02-foo');          // legacy bare-integer → to migrate
+      gitCommit(tmpDir, 'fixture: half-migrated, project_code lost');
+
+      const result = runUpgrade(tmpDir, '--apply');
+      assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
+      const json = parseJson(result);
+      assert.equal(json.success, true);
+
+      // Inferred project_code is persisted to config.json.
+      const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
+      assert.equal(cfg.project_code, 'DD', 'inferred project_code must be written back to config');
+
+      // Legacy dir migrated WITH the inferred bracket (milestone 01 from `## v1.0`, phase 02).
+      assert.ok(
+        fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'DD.01-02-foo')),
+        '02-foo → DD.01-02-foo (project inferred, not dropped)'
+      );
+
+      // ROADMAP heading carries the inferred bracket — NOT the empty-project form `### 02: Foo`.
+      const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+      assert.match(roadmap, /### \[DD\.01\] 02: Foo/);
+      assert.doesNotMatch(roadmap, /### 02: Foo/, 'must not emit an empty-project heading');
+    });
+  });
+});

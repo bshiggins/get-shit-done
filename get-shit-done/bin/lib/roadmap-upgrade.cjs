@@ -104,6 +104,86 @@ function readProjectCodeFromDisk(cwd) {
   }
 }
 
+// ─── Finding #1: project_code inference (config project_code unset) ─────────
+// When a clean-installed gsd opens a repo whose `.planning/config.json` has no
+// `project_code` (e.g. design-desk), the migrator must INFER it instead of
+// emitting an empty project segment (`### 02: Foo`, dir `02-foo`) and silently
+// dropping the `[XX.NN]` identity. Cascade (Brandon, prefix-first):
+//   1. existing phase-dir prefix → 2. repo dir-name initials → 3. git remote → 4. prompt
+
+// Extract a leading uppercase project-code from a phase dir name, if present.
+// Matches both D-20 one-hyphen (`DD-01-…`) and bracket dot-form (`DD.01-…`).
+function _dirPrefixCode(dirName) {
+  const m = /^([A-Z]{1,6})[.-]\d/.exec(dirName);
+  return m ? m[1] : '';
+}
+
+// Cascade step 1: most common uppercase prefix across existing phase dirs.
+// This is the strongest signal in a half-migrated repo. Returns '' if none.
+function deriveCodeFromDirPrefix(dirs) {
+  const counts = new Map();
+  for (const d of dirs || []) {
+    const code = _dirPrefixCode(d);
+    if (code) counts.set(code, (counts.get(code) || 0) + 1);
+  }
+  let best = '';
+  let bestN = 0;
+  for (const [code, n] of counts) {
+    if (n > bestN) { best = code; bestN = n; } // strict > → first-seen wins on tie
+  }
+  return best;
+}
+
+// Cascade step 2: initials of a repo dir name. Multi-word (hyphen/underscore/
+// space) → first letter of each word; single word → first 4 chars uppercased
+// (best-effort, user-overridable). Strips a trailing tmp-style random suffix
+// (a final alnum token containing a digit) so temp checkouts don't pollute it.
+function deriveCodeFromRepoName(name) {
+  if (!name) return '';
+  let words = String(name).split(/[-_\s]+/).filter(Boolean);
+  if (words.length > 1) {
+    const last = words[words.length - 1];
+    if (/\d/.test(last) && /[a-z]/i.test(last)) words = words.slice(0, -1);
+  }
+  if (words.length === 0) return '';
+  if (words.length === 1) return words[0].slice(0, 4).toUpperCase();
+  return words.map(w => w[0]).join('').toUpperCase();
+}
+
+// Cascade step 3: initials from the git remote slug (no remote → '').
+function deriveCodeFromGitRemote(cwd) {
+  try {
+    const url = execFileSync('git', ['config', '--get', 'remote.origin.url'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+    }).trim();
+    if (!url) return '';
+    const slug = url.replace(/\.git$/, '').replace(/[\/:]+$/, '').split(/[\/:]/).pop() || '';
+    return deriveCodeFromRepoName(slug);
+  } catch {
+    return '';
+  }
+}
+
+// Resolve project_code with the prefix-first cascade when config is unset.
+// Returns { code, source } with source ∈ config|dir-prefix|repo-name|git-remote|none.
+function resolveProjectCode(cwd, dirs) {
+  const fromConfig = readProjectCodeFromDisk(cwd);
+  if (fromConfig) return { code: fromConfig, source: 'config' };
+
+  const fromPrefix = deriveCodeFromDirPrefix(dirs);
+  if (fromPrefix) return { code: fromPrefix, source: 'dir-prefix' };
+
+  const fromName = deriveCodeFromRepoName(path.basename(cwd));
+  if (fromName) return { code: fromName, source: 'repo-name' };
+
+  const fromRemote = deriveCodeFromGitRemote(cwd);
+  if (fromRemote) return { code: fromRemote, source: 'git-remote' };
+
+  return { code: '', source: 'none' };
+}
+
 // ─── Constants ───────────────────────────────────────────────────────────
 
 // T-2.01-06-01: allow-list of characters acceptable in a phase ID.
@@ -932,8 +1012,12 @@ function computeMigrationPlan(cwd) {
   const frontmatterEdits = computeFrontmatterEdits(cwd);
   const configKeyRemovals = computeConfigKeyRemovals(cwd);
 
-  // Read project_code from config for bracket heading EMIT
-  const projectCode = readProjectCodeFromDisk(cwd);
+  // Read project_code for bracket heading EMIT. Finding #1: when config has no
+  // project_code, infer it (prefix-first cascade) so the migration emits a real
+  // `[XX.NN]` identity instead of an empty project segment. A non-config source
+  // is surfaced as `inferredProjectCode` so --apply can persist it to config.
+  const resolvedCode = resolveProjectCode(cwd, dirs);
+  const projectCode = resolvedCode.code;
 
   // Collect rename plan from ROADMAP entries (source of truth per D-06).
   // Gap 1: Use line-by-line scanner that tracks milestone section context.
@@ -1065,6 +1149,11 @@ function computeMigrationPlan(cwd) {
     // Block 1 additions (D-23, Plan 12):
     frontmatterEdits,
     configKeyRemovals,
+    // Finding #1: inferred project_code to persist on --apply (null when read
+    // straight from config — nothing to write back).
+    inferredProjectCode: resolvedCode.source === 'config' || !resolvedCode.code
+      ? null
+      : { code: resolvedCode.code, source: resolvedCode.source },
   };
 }
 
@@ -1267,6 +1356,11 @@ function applyMigration(cwd, plan) {
 
     // 5. Config flag: --apply writes 'bracket' (WARNING 4 retarget — was 'milestone-prefixed')
     writeConfigFlag(cwd, 'phase_id_convention', 'bracket');
+    // Finding #1: persist an inferred project_code so the identity is stable and
+    // the cascade doesn't re-run on the next invocation.
+    if (plan.inferredProjectCode && plan.inferredProjectCode.code) {
+      writeConfigFlag(cwd, 'project_code', plan.inferredProjectCode.code);
+    }
     if (plan.configKeyRemovals && plan.configKeyRemovals.length > 0) {
       applyConfigKeyRemovals(cwd, plan.configKeyRemovals);
     }
@@ -1457,4 +1551,9 @@ module.exports = {
   gitAwareRename,
   // Install-level default convention resolver (auto-prompt enabler)
   resolvePhaseIdConvention,
+  // Finding #1: project_code inference cascade (config unset → infer + write back)
+  resolveProjectCode,
+  deriveCodeFromDirPrefix,
+  deriveCodeFromRepoName,
+  deriveCodeFromGitRemote,
 };
