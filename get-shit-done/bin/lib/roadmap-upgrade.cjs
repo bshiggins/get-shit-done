@@ -500,14 +500,28 @@ function normalizePhaseArtifactFileName(fname, canonicalPhaseToken, projectCode)
     const milestoneStripMatch = rest.match(/^(\d+)[.-](.+)$/);
     if (milestoneStripMatch) {
       const afterMilestone = milestoneStripMatch[2];
-      // Verify that afterMilestone starts with canonicalPhaseToken (validates we stripped correctly)
-      if (afterMilestone === canonicalPhaseToken ||
+      // Pad-tolerant compare (gap #9): the file's phase segment may be UNPADDED
+      // (`03.1-CONTEXT.md` in a `CK.03-01` dir) while canonicalPhaseToken is padded
+      // (`01`). Extract the leading phase token, pad each segment, and compare; on a
+      // match, rebuild with the PADDED canonical token so the output is canonical.
+      const tok = afterMilestone.match(/^(\d+(?:\.\d+)*)([A-Z]?)(.*)$/);
+      let matched = false;
+      if (tok) {
+        const paddedTok = padPhaseToken(tok[1]) + (tok[2] || '');
+        if (paddedTok === canonicalPhaseToken) {
+          rest = canonicalPhaseToken + tok[3]; // tok[3] = '', '-{plan}', '-{plan}-{slug}', …
+          matched = true;
+        }
+      }
+      // Literal fallback (back-compat): afterMilestone already starts with the token.
+      if (!matched && (
+          afterMilestone === canonicalPhaseToken ||
           afterMilestone.startsWith(canonicalPhaseToken + '-') ||
-          afterMilestone.startsWith(canonicalPhaseToken + '.')) {
+          afterMilestone.startsWith(canonicalPhaseToken + '.'))) {
         rest = afterMilestone;
       }
-      // If afterMilestone doesn't start with canonicalPhaseToken, the file prefix doesn't match
-      // the expected canonical token — leave it alone (might be a differently-structured file)
+      // Otherwise the file prefix doesn't match the expected canonical token —
+      // leave it alone (might be a differently-structured file).
     }
     // Note: if no milestone to strip and rest != canonical, this file has an unexpected prefix —
     // return null (leave unchanged) to avoid misidentifying files.

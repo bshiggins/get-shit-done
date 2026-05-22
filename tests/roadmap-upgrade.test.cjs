@@ -1556,4 +1556,24 @@ describe('idempotence on canonical files + full artifact-type coverage (gaps #7/
     assert.equal(second.alreadyMigrated, true,
       `second --apply must be no-op; got: ${JSON.stringify(second)}`);
   });
+
+  test('--apply normalizes UNPADDED file prefixes to the padded canonical token (gap #9)', () => {
+    // Dir `CK-03.1` migrates to `CK.03-01` (phase padded), but its files carry the
+    // unpadded `03.1-` prefix. After milestone-strip the remainder `1` must match
+    // the padded canonical token `01` (pad-tolerant), else the file keeps old-form.
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v3.0\n\n### Phase 3.1: Editorial\n');
+    writeConfig(tmpDir, { project_code: 'CK' });
+    const dir = path.join(tmpDir, '.planning', 'phases', 'CK-03.1-editorial');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '03.1-CONTEXT.md'), '# Context\n');
+    fs.writeFileSync(path.join(dir, '03.1-PATTERNS.md'), '# Patterns\n');
+    gitCommit(tmpDir, 'fixture: unpadded subphase dir + files');
+
+    const json = parseJson(runUpgrade(tmpDir, '--apply'));
+    assert.equal(json.success, true, `apply failed: ${JSON.stringify(json)}`);
+    const newDir = path.join(tmpDir, '.planning', 'phases', 'CK.03-01-editorial');
+    assert.ok(fs.existsSync(path.join(newDir, '01-CONTEXT.md')), '03.1-CONTEXT.md → 01-CONTEXT.md');
+    assert.ok(fs.existsSync(path.join(newDir, '01-PATTERNS.md')), '03.1-PATTERNS.md → 01-PATTERNS.md');
+    assert.ok(!fs.existsSync(path.join(newDir, '03.1-CONTEXT.md')), 'stale 03.1-CONTEXT.md must be gone');
+  });
 });
