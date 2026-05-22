@@ -1064,48 +1064,112 @@ function applyMigration(cwd, plan) {
 
   const phasesDir = path.join(cwd, '.planning', 'phases');
 
+  // ── Content-backup rollback support ──────────────────────────────────
+  // Capture original content of every file we will modify BEFORE any write.
+  // On error, we reverse completed renames then restore original file content.
+  // This is required because git reset --hard cannot restore gitignored/untracked files.
+  const contentBackup = new Map(); // absPath → original utf8 string
+  const completedFileRenames = []; // { src, dst } in order completed
+  const completedDirRenames = [];  // { src, dst } in order completed
+
+  function backupFile(absPath) {
+    if (contentBackup.has(absPath)) return;
+    try { contentBackup.set(absPath, fs.readFileSync(absPath, 'utf8')); } catch { /* new file */ }
+  }
+
+  function rollbackContent() {
+    // Reverse dir renames first (in reverse order) so that file paths resolve correctly
+    for (let i = completedDirRenames.length - 1; i >= 0; i--) {
+      const { src, dst } = completedDirRenames[i];
+      try { fs.renameSync(dst, src); } catch { /* best-effort */ }
+    }
+    // Reverse internal file renames (in reverse order)
+    for (let i = completedFileRenames.length - 1; i >= 0; i--) {
+      const { src, dst } = completedFileRenames[i];
+      try { fs.renameSync(dst, src); } catch { /* best-effort */ }
+    }
+    // Restore original content of every modified file
+    for (const [absPath, original] of contentBackup.entries()) {
+      try { fs.writeFileSync(absPath, original); } catch { /* best-effort */ }
+    }
+  }
+
+  // Collect all files that will be content-modified
+  const roadmapPath = path.join(cwd, '.planning', 'ROADMAP.md');
+  if (plan.roadmapEdits && plan.roadmapEdits.length > 0) backupFile(roadmapPath);
+
+  if (plan.crossRefBulkRewrites) {
+    for (const r of plan.crossRefBulkRewrites) {
+      backupFile(path.join(cwd, '.planning', r.file));
+    }
+  }
+  if (plan.crossRefRewrites) {
+    for (const r of plan.crossRefRewrites) {
+      backupFile(path.join(cwd, '.planning', r.file));
+    }
+  }
+  if (plan.frontmatterEdits) {
+    const planningRoot = path.join(cwd, '.planning');
+    for (const edit of plan.frontmatterEdits) {
+      backupFile(path.join(planningRoot, edit.file));
+    }
+  }
+  const configPath = path.join(cwd, '.planning', 'config.json');
+  backupFile(configPath);
+
   // CRITICAL ORDER (see prior SUMMARY for rationale):
   // 1. Bulk cross-ref content rewrites FIRST
   // 2. Internal file renames
   // 3. Dir renames last
   // 4. ROADMAP heading edits + per-file cross-ref edits
   // 5. Config flag write
-  // 6. git add -A
+  // 6. git add -A (no-op when .planning/ is gitignored, that's fine)
 
-  if (plan.crossRefBulkRewrites && plan.crossRefBulkRewrites.length > 0) {
-    for (const r of plan.crossRefBulkRewrites) {
-      const abs = path.join(cwd, '.planning', r.file);
-      fs.writeFileSync(abs, r.newContent);
+  try {
+    if (plan.crossRefBulkRewrites && plan.crossRefBulkRewrites.length > 0) {
+      for (const r of plan.crossRefBulkRewrites) {
+        const abs = path.join(cwd, '.planning', r.file);
+        fs.writeFileSync(abs, r.newContent);
+      }
     }
-  }
-  if (plan.frontmatterEdits && plan.frontmatterEdits.length > 0) {
-    applyFrontmatterEdits(cwd, plan.frontmatterEdits);
-  }
+    if (plan.frontmatterEdits && plan.frontmatterEdits.length > 0) {
+      applyFrontmatterEdits(cwd, plan.frontmatterEdits);
+    }
 
-  if (plan.internalFileRenames && plan.internalFileRenames.length > 0) {
-    for (const f of plan.internalFileRenames) {
-      const src = path.join(phasesDir, f.phaseDir, f.from);
-      const dst = path.join(phasesDir, f.phaseDir, f.to);
+    if (plan.internalFileRenames && plan.internalFileRenames.length > 0) {
+      for (const f of plan.internalFileRenames) {
+        const src = path.join(phasesDir, f.phaseDir, f.from);
+        const dst = path.join(phasesDir, f.phaseDir, f.to);
+        execFileSync('git', ['mv', src, dst], { cwd, encoding: 'utf8' });
+        completedFileRenames.push({ src, dst });
+      }
+    }
+
+    for (const r of plan.dirsToRename) {
+      const src = path.join(phasesDir, r.from);
+      const dst = path.join(phasesDir, r.to);
       execFileSync('git', ['mv', src, dst], { cwd, encoding: 'utf8' });
+      completedDirRenames.push({ src, dst });
     }
+
+    writeRoadmapEdits(cwd, plan.roadmapEdits);
+    writeCrossRefRewrites(cwd, plan.crossRefRewrites);
+
+    // 5. Config flag: --apply writes 'bracket' (WARNING 4 retarget — was 'milestone-prefixed')
+    writeConfigFlag(cwd, 'phase_id_convention', 'bracket');
+    if (plan.configKeyRemovals && plan.configKeyRemovals.length > 0) {
+      applyConfigKeyRemovals(cwd, plan.configKeyRemovals);
+    }
+
+    try {
+      execFileSync('git', ['add', '-A'], { cwd, encoding: 'utf8' });
+    } catch {
+      // git add -A may fail or be a no-op when .planning/ is gitignored; that is fine
+    }
+  } catch (err) {
+    rollbackContent();
+    throw err;
   }
-
-  for (const r of plan.dirsToRename) {
-    const src = path.join(phasesDir, r.from);
-    const dst = path.join(phasesDir, r.to);
-    execFileSync('git', ['mv', src, dst], { cwd, encoding: 'utf8' });
-  }
-
-  writeRoadmapEdits(cwd, plan.roadmapEdits);
-  writeCrossRefRewrites(cwd, plan.crossRefRewrites);
-
-  // 5. Config flag: --apply writes 'bracket' (WARNING 4 retarget — was 'milestone-prefixed')
-  writeConfigFlag(cwd, 'phase_id_convention', 'bracket');
-  if (plan.configKeyRemovals && plan.configKeyRemovals.length > 0) {
-    applyConfigKeyRemovals(cwd, plan.configKeyRemovals);
-  }
-
-  execFileSync('git', ['add', '-A'], { cwd, encoding: 'utf8' });
 }
 
 // ─── Entry point ─────────────────────────────────────────────────────────

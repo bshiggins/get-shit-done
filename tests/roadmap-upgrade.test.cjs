@@ -907,6 +907,65 @@ describe('roadmap upgrade --convention bracket', () => {
     }
   });
 
+  // ─── Bug 2: atomic apply with rollback for untracked .planning/ ─────────
+
+  test('[bug2] mid-apply failure leaves original tree fully intact (no partial mutation)', () => {
+    // Simulates an untracked .planning/ (gitignored) scenario where rollback via
+    // `git reset --hard` does not work. The content-backup rollback must restore
+    // everything even when git cannot help.
+    //
+    // Mechanism: write .planning/ to .gitignore so none of the .planning/ content
+    // is tracked. Then inject a mid-apply failure by pre-creating a file at one of the
+    // dir-rename destinations so fs.renameSync throws ENOTDIR. The migrator will:
+    //   1. Write ROADMAP edits (content mutation — already written before dir rename fails)
+    //   2. Attempt dir rename → fail (destination is a file, not a dir)
+    //   3. Content-backup rollback must restore the original ROADMAP content
+    // Project code: all-uppercase letters (no digits) so parsePhaseDirName matches.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2: Foo\n\n### Phase 3: Bar\n');
+    writeConfig(tmpDir, { project_code: 'RBCK' });
+
+    // Create phase dirs with internal files
+    const dir2 = path.join(tmpDir, '.planning', 'phases', 'RBCK-02-foo');
+    const dir3 = path.join(tmpDir, '.planning', 'phases', 'RBCK-03-bar');
+    fs.mkdirSync(dir2, { recursive: true });
+    fs.mkdirSync(dir3, { recursive: true });
+    fs.writeFileSync(path.join(dir2, 'RBCK-02-01-PLAN.md'), '---\nphase: 2\nplan: 1\nwave: 1\n---\n# Plan\n');
+    fs.writeFileSync(path.join(dir3, 'RBCK-03-01-PLAN.md'), '---\nphase: 3\nplan: 1\nwave: 1\n---\n# Plan\n');
+
+    // Gitignore .planning/ so it is entirely UNTRACKED — git reset --hard cannot restore it
+    fs.writeFileSync(path.join(tmpDir, '.gitignore'), '.planning/\n');
+    execSync('git add .gitignore', { cwd: tmpDir, stdio: 'pipe' });
+    execSync('git commit -m "fixture: gitignore .planning (untracked scenario)"', { cwd: tmpDir, stdio: 'pipe' });
+
+    // Capture pre-migration state
+    const roadmapBefore = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+
+    // Inject collision: pre-create RBCK.03-03-bar as a FILE (not a dir) at the phases level.
+    // When the migrator tries to rename dir RBCK-03-bar → RBCK.03-03-bar, fs.renameSync
+    // will throw ENOTDIR (cannot rename directory onto existing file on macOS/Linux).
+    // This failure happens AFTER the ROADMAP heading edits have already been written,
+    // proving that the content-backup rollback (not git reset --hard) restores the state.
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'phases', 'RBCK.03-03-bar'),
+      'collision sentinel'
+    );
+
+    const result = runUpgrade(tmpDir, '--apply');
+    const json = parseJson(result);
+    assert.equal(json.success, false, `expected failure due to mid-apply collision, got: ${JSON.stringify(json)}`);
+
+    // ROADMAP must be byte-for-byte identical to pre-migration content
+    const roadmapAfter = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+    assert.equal(roadmapAfter, roadmapBefore, 'ROADMAP.md must be fully restored after rollback (no partial mutation)');
+
+    // Original dirs must still exist
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'RBCK-02-foo')), 'RBCK-02-foo must still exist after rollback');
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'RBCK-03-bar')), 'RBCK-03-bar must still exist after rollback');
+
+    // No new bracket dirs should have been created (first rename rolled back too)
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'RBCK.02-02-foo')), 'RBCK.02-02-foo must NOT exist (partial rename rolled back)');
+  });
+
   test('[gap1+gap2] idempotence: second --apply on migrated bare-int-dir project is no-op', () => {
     // Full scenario: bare-int dir under ## vN.M heading, internal files stale.
     // After first --apply everything is migrated.
