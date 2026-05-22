@@ -378,11 +378,13 @@ describe('context meter respects CLAUDE_CODE_AUTO_COMPACT_WINDOW (#2219)', () =>
 describe('formatGsdState D-19 mismatch glyph + D-26a convention token (Plan 16)', () => {
   // (a) Mismatch glyph appears when phase-id-derived milestone ≠ declared milestone
   test('mismatch glyph ⚠ appears when phase-id-derived milestone differs from declared', () => {
-    // activePhase '2-01' derives 'v2.0'; declared milestone is 'v1.0' → mismatch
+    // activePhase '2-01' with projectCode='GSD' derives 'v2.0'; declared milestone is 'v1.0' → mismatch
+    // s.projectCode is the convention gate — without it the glyph guard does not fire (legacy IDs)
     const out = formatGsdState({
       milestone: 'v1.0',
       activePhase: '2-01',
       status: 'executing',
+      projectCode: 'GSD',
     });
     assert.ok(out.includes(' ⚠'), `mismatch glyph must appear; got: ${out}`);
   });
@@ -410,7 +412,7 @@ describe('formatGsdState D-19 mismatch glyph + D-26a convention token (Plan 16)'
     assert.ok(!out.includes(' ⚠'), `no glyph expected for plain-integer phase; got: ${out}`);
   });
 
-  // Convention token [GSD] 02-01 renders in phase segment given activePhase + projectCode
+  // Convention token [GSD.02] 02.01 renders in phase segment given activePhase + projectCode
   test('convention token [GSD] 02-01 renders when projectCode=GSD + activePhase=2-01', () => {
     const out = formatGsdState({
       milestone: 'v2.0',
@@ -418,7 +420,8 @@ describe('formatGsdState D-19 mismatch glyph + D-26a convention token (Plan 16)'
       status: 'executing',
       projectCode: 'GSD',
     });
-    assert.ok(out.includes('[GSD] 02-01'), `convention token must appear; got: ${out}`);
+    // Bracket model: milestone lifted into bracket → [GSD.02] 02.01 (no hyphen in phase token)
+    assert.ok(out.includes('[GSD.02] 02.01'), `convention token must appear; got: ${out}`);
   });
 
   // Convention token does not appear without projectCode (no partial bracket)
@@ -429,7 +432,9 @@ describe('formatGsdState D-19 mismatch glyph + D-26a convention token (Plan 16)'
       status: 'executing',
     });
     assert.ok(!out.includes('[GSD]'), `no bracket token without projectCode; got: ${out}`);
-    assert.ok(out.includes('Phase 2-01'), `should fall back to Phase 2-01; got: ${out}`);
+    // Bracket model "drop Phase everywhere": bare phase id, no "Phase" word (Brandon, 2026-05-20)
+    assert.ok(out.includes('2-01'), `should render bare phase id 2-01; got: ${out}`);
+    assert.ok(!out.includes('Phase 2-01'), `must NOT render "Phase" word; got: ${out}`);
   });
 
   // Graceful degradation: when helper require throws, formatGsdState still returns pre-convention output

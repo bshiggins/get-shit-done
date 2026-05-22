@@ -129,7 +129,8 @@ describe('formatGsdState #2833 lifecycle scenes', () => {
       activePhase: '4.5',
       percent: '59',
     });
-    assert.equal(out, 'v2.0 [█████░░░░░] 59% · Phase 4.5 executing');
+    // Bracket model "drop Phase everywhere": bare phase id, no "Phase" word (Brandon, 2026-05-20)
+    assert.equal(out, 'v2.0 [█████░░░░░] 59% · 4.5 executing');
   });
 
   test('Scene 1 — active_phase without status renders "Phase X.Y"', () => {
@@ -137,7 +138,8 @@ describe('formatGsdState #2833 lifecycle scenes', () => {
       milestone: 'v2.0',
       activePhase: '4.5',
     });
-    assert.equal(out, 'v2.0 · Phase 4.5');
+    // Bracket model "drop Phase everywhere": bare phase id, no "Phase" word (Brandon, 2026-05-20)
+    assert.equal(out, 'v2.0 · 4.5');
   });
 
   test('Scene 2 — idle + next_action renders "next <action> <phases>"', () => {
@@ -270,7 +272,9 @@ describe('formatGsdState #2833 scene priority', () => {
       nextAction: 'execute-phase',
       nextPhases: ['4.5'],
     });
-    assert.ok(out.includes('Phase 4.5 executing'));
+    // Bracket model "drop Phase everywhere": bare phase id, no "Phase" word (Brandon, 2026-05-20)
+    assert.ok(out.includes('4.5 executing'));
+    assert.ok(!out.includes('Phase 4.5'));
     assert.ok(!out.includes('next execute-phase'));
   });
 

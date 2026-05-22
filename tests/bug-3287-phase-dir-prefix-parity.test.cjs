@@ -63,14 +63,14 @@ describe('bug-3287 — phase.add emits project_code prefix (sanity)', () => {
 
     const phasesDir = path.join(tmpDir, '.planning', 'phases');
     const dirs = fs.readdirSync(phasesDir);
-    const prefixedDirs = dirs.filter(d => d.startsWith('XR-'));
+    const prefixedDirs = dirs.filter(d => d.startsWith('XR.'));
     assert.ok(
       prefixedDirs.length > 0,
-      `Expected at least one XR- prefixed dir, got: ${JSON.stringify(dirs)}`,
+      `Expected at least one XR. prefixed dir, got: ${JSON.stringify(dirs)}`,
     );
     assert.ok(
-      dirs.some(d => d === 'XR-02-auth-service'),
-      `Expected XR-02-auth-service, got: ${JSON.stringify(dirs)}`,
+      dirs.some(d => d === 'XR.00-02-auth-service'),
+      `Expected XR.00-02-auth-service (bracket Option-B form), got: ${JSON.stringify(dirs)}`,
     );
   });
 });

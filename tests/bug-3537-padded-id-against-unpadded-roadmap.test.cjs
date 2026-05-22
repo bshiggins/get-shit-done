@@ -282,16 +282,15 @@ describe('bug #3537: phase verbs accept padded ids against un-padded ROADMAP pro
         'utf-8'
       );
 
-      // The new header may be rendered as `Phase 02.1` or `Phase 2.1`
-      // (normalizePhaseName pads to 2 digits today; that is pre-existing
-      // behavior, not the subject of #3537). The critical assertion for
-      // this verb is "padded form found the anchor and the insertion
-      // happened" — full byte-parity is gated by an unrelated `Depends on:
-      // Phase ${afterPhase}` echo bug that lies outside #3537's scope.
+      // The new header is rendered as `### [CK.NN] 02.1: <slug>` (bracket
+      // Option-B form — bracket model retarget in GSD-02.02). The critical
+      // assertion for this verb is "padded form found the anchor and the
+      // insertion happened" — full byte-parity is gated by an unrelated
+      // `Depends on:` echo bug that lies outside #3537's scope.
       assert.match(
         aRoadmap,
-        /### Phase 0?2\.1: urgent extension/,
-        'padded form must insert the new decimal phase header'
+        /### \[CK\.\d+\] 02\.1: urgent extension/,
+        'padded form must insert the new decimal phase header (bracket form)'
       );
       // Reference `tmpB` to ensure cleanup runs and keep it alive in the
       // closure — also a smoke-check that the un-padded sibling did not
