@@ -446,7 +446,10 @@ function getActiveMilestoneArchiveDir(planBase) {
     const statePath = path.join(planBase, 'STATE.md');
     if (fs.existsSync(statePath)) {
       const state = fs.readFileSync(statePath, 'utf-8');
-      const m = state.match(/^\s*(?:\*\*)?milestone(?:\*\*)?:\s*([^\s\r\n#]+).*$/mi);
+      // Tolerate both bold conventions: `**Milestone:** v1.7` (colon inside the
+      // bold) and `**Milestone**: v1.7` / `Milestone: v1.7`. The prior regex only
+      // matched the latter and captured `**` as the value for the former (#3164).
+      const m = state.match(/^\s*(?:\*\*)?milestone(?:\*\*)?\s*:(?:\*\*)?\s*([^\s\r\n#]+).*$/mi);
       if (m && m[1]) {
         stateMilestone = m[1].trim();
       }
