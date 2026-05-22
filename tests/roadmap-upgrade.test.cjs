@@ -1475,3 +1475,85 @@ describe('heading-form entries: old-bracket skip + section-milestone derivation 
     assert.ok(!/\] Phase \d/.test(rm), 'no leftover old-bracket "[GSD] Phase N" headings');
   });
 });
+
+// ─── Gap #6: status-bullets with an emoji/marker between dash and `**` ────────
+//
+// Real ROADMAPs mark moved/done phases with an emoji marker, not a checkbox:
+// `- ➡ **Phase 2.1: …**`, `- ✓ **Phase 2.5: …**`. The bullet scanner only
+// tolerated an optional `[ ]`/`[x]` checkbox, so these were skipped and kept
+// old-form. (Surfaced by the carekit dogfood.)
+describe('status-bullets with emoji/marker prefix are migrated (gap #6)', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  test('--apply migrates `- ➡ **Phase N**` and `- ✓ **Phase N**` bullets', () => {
+    const roadmap = [
+      '# Roadmap',
+      '',
+      '## v2.0',
+      '',
+      '- ➡ **Phase 2.1: Listings** — MOVED TO v2.1. blocked on signage.',
+      '- ✓ **Phase 2.5: Design** — COMPLETE-as-shipped.',
+      '',
+    ].join('\n');
+    writeRoadmap(tmpDir, roadmap);
+    writeConfig(tmpDir, { project_code: 'CK' });
+    gitCommit(tmpDir, 'fixture: emoji-marker status bullets');
+
+    const json = parseJson(runUpgrade(tmpDir, '--apply'));
+    assert.equal(json.success, true, `apply failed: ${JSON.stringify(json)}`);
+    const rm = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+
+    assert.match(rm, /- ➡ \*\*\[CK\.02\] 01: Listings\*\* — MOVED TO v2\.1\. blocked on signage\./, 'arrow bullet token swapped, marker + prose preserved');
+    assert.match(rm, /- ✓ \*\*\[CK\.02\] 05: Design\*\* — COMPLETE-as-shipped\./, 'check bullet token swapped, marker + prose preserved');
+    assert.ok(!/Phase 2\.[15]/.test(rm), 'no leftover old-form Phase tokens');
+  });
+});
+
+// ─── Gap #7 + #8: idempotence on canonical files + full artifact-type coverage ─
+//
+// #7: a file already in canonical `{token}-{plan}-{slug}` form (e.g.
+// `06-06-acknowledge-endpoint-PLAN.md`) must be left alone — the prior
+// isAlreadyCanonical check rejected slugs and re-stripped the phase number.
+// #8: VERIFICATION / REVIEW / UI-REVIEW / EVAL-REVIEW / SECURITY / HUMAN-UAT are
+// canonical GSD artifact types and must get their milestone prefix stripped.
+describe('idempotence on canonical files + full artifact-type coverage (gaps #7/#8)', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  test('--apply strips all canonical artifact types; second --apply is a no-op', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v2.0\n\n### Phase 2.6: Ack\n');
+    writeConfig(tmpDir, { project_code: 'CK' });
+    const dir = path.join(tmpDir, '.planning', 'phases', 'CK-02.06-ack');
+    fs.mkdirSync(dir, { recursive: true });
+    // Plan with a plan-number + slug (the idempotence trap: phase 06, plan 06)
+    fs.writeFileSync(path.join(dir, '02.06-06-acknowledge-endpoint-PLAN.md'), '---\nwave: 1\n---\n# Plan\n');
+    // Artifact types that were previously NOT recognized → kept old prefix
+    for (const t of ['VERIFICATION', 'REVIEW', 'HUMAN-UAT', 'UI-REVIEW', 'EVAL-REVIEW', 'SECURITY']) {
+      fs.writeFileSync(path.join(dir, `02.06-${t}.md`), `# ${t}\n`);
+    }
+    gitCommit(tmpDir, 'fixture: canonical artifact types + plan-slug file');
+
+    const first = parseJson(runUpgrade(tmpDir, '--apply'));
+    assert.equal(first.success, true, `first apply failed: ${JSON.stringify(first)}`);
+    gitCommit(tmpDir, 'first migration applied');
+
+    const newDir = path.join(tmpDir, '.planning', 'phases', 'CK.02-06-ack');
+    // #7: plan-slug file keeps its plan number (phase 06, plan 06)
+    assert.ok(fs.existsSync(path.join(newDir, '06-06-acknowledge-endpoint-PLAN.md')),
+      '02.06-06-…-PLAN.md → 06-06-acknowledge-endpoint-PLAN.md (plan number preserved)');
+    // #8: every canonical type stripped of milestone prefix
+    for (const t of ['VERIFICATION', 'REVIEW', 'HUMAN-UAT', 'UI-REVIEW', 'EVAL-REVIEW', 'SECURITY']) {
+      assert.ok(fs.existsSync(path.join(newDir, `06-${t}.md`)), `02.06-${t}.md → 06-${t}.md`);
+      assert.ok(!fs.existsSync(path.join(newDir, `02.06-${t}.md`)), `stale 02.06-${t}.md must be gone`);
+    }
+
+    // #7: second --apply must be a no-op (idempotent)
+    const second = parseJson(runUpgrade(tmpDir, '--apply'));
+    assert.equal(second.success, true, `second apply failed: ${JSON.stringify(second)}`);
+    assert.equal(second.alreadyMigrated, true,
+      `second --apply must be no-op; got: ${JSON.stringify(second)}`);
+  });
+});

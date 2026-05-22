@@ -123,6 +123,7 @@ const BOLD_PHASE_ENTRY_RE = /^[\s\*\-]*(?:\[[ x~]\]\s*)?\*\*\s*(?:\[[^\]]+\]\s*)
 // TYPE is the last hyphen-delimited token(s) before `.md` in a phase artifact filename.
 const PHASE_ARTIFACT_TYPES = new Set([
   'PLAN', 'SUMMARY', 'CONTEXT', 'RESEARCH', 'PATTERNS', 'VALIDATION',
+  'VERIFICATION', 'REVIEW', 'UI-REVIEW', 'EVAL-REVIEW', 'SECURITY', 'HUMAN-UAT',
   'DISCUSSION-LOG', 'DISCUSSION_LOG',
 ]);
 
@@ -486,9 +487,12 @@ function normalizePhaseArtifactFileName(fname, canonicalPhaseToken, projectCode)
   //   → already in canonical form (phase+plan only, no milestone prefix)
   // Otherwise: strip the leading milestone prefix (digits + separator).
   //
-  // canonical check: rest == '{token}' or rest == '{token}-{plan}'
-  const canonEscaped = canonicalPhaseToken.replace(/\./g, '\\.').replace(/\+/g, '\\+');
-  const isAlreadyCanonical = new RegExp(`^${canonEscaped}(?:-\\d+)?$`).test(rest);
+  // canonical check: rest is exactly the token, or starts with '{token}-' (then a
+  // plan number and/or slug follows). Must accept a trailing slug — `06-06-ack`
+  // is canonical (phase 06, plan 06, slug ack); the prior `^{token}(-\d+)?$` form
+  // rejected the slug and re-stripped the phase number on a second pass (gap #7).
+  const isAlreadyCanonical = rest === canonicalPhaseToken
+    || rest.startsWith(canonicalPhaseToken + '-');
   if (!isAlreadyCanonical) {
     // Strip milestone: rest starts with {digits}[.-]{...}
     // The milestone is ANY leading numeric segment followed by '.' or '-'.
@@ -636,7 +640,9 @@ function scanRoadmapPhaseEntries(roadmap) {
     // Check for bold-bullet-form phase entry:
     //   `- [ ] **[GSD] Phase N: Name**` or `- [ ] **Phase N: Name**` or `* **Phase N: Name**`
     // Must not be a milestone section marker (already caught above).
-    const boldMatch = line.match(/^[\s\*\-]*(?:\[[ x~]\]\s*)?\*\*\s*(?:\[[^\]]+\]\s*)?(?:Phase\s+)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:\s*([^*\n]+)/);
+    // `(?:[^\s*\[\]]+\s+)?` tolerates a status MARKER between the bullet dash and
+    // the bold open — e.g. `- ➡ **Phase 2.1:`, `- ✓ **Phase 2.5:` (gap #6).
+    const boldMatch = line.match(/^[\s\*\-]*(?:\[[ x~]\]\s*)?(?:[^\s*\[\]]+\s+)?\*\*\s*(?:\[[^\]]+\]\s*)?(?:Phase\s+)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:\s*([^*\n]+)/);
     if (boldMatch) {
       // Idempotence: skip bullets already in NEW bracket form (`**[PROJECT.MM] …`,
       // bracket WITH a milestone dot). Old `**[GSD] Phase N` form (no dot) is NOT
