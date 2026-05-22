@@ -838,6 +838,75 @@ describe('roadmap upgrade --convention bracket', () => {
     assert.ok(fs.existsSync(path.join(newDir, '04-01-PLAN.md')), '04-01-PLAN.md must exist (FRD-04-01-PLAN.md normalized)');
   });
 
+  test('[gap2] dotted milestone-prefixed dir: project+milestone prefix stripped from internal files', () => {
+    // A dotted milestone-prefixed dir (legacy form PROJECT-M.P-slug) being migrated to
+    // bracket form PROJECT.M-P-slug. Its internal files carry the full {PROJECT}-{M}.{P}-…
+    // stale prefix and MUST normalize to the no-prefix {P}…-TYPE.md form.
+    // This is the path that previously fell through to the token-only (prefix-preserving)
+    // rename — the bug this test guards against.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2.01: Migration\n');
+    writeConfig(tmpDir, { project_code: 'GSD' });
+
+    // Legacy dotted milestone-prefixed dir: GSD-02.01-migration (milestone=02, phase=01)
+    const dir = path.join(tmpDir, '.planning', 'phases', 'GSD-02.01-migration');
+    fs.mkdirSync(dir, { recursive: true });
+    // Files with full {PROJECT}-{M}.{P}-… stale prefix
+    fs.writeFileSync(path.join(dir, 'GSD-02.01-03-PLAN.md'), '---\nphase: 2.1\nplan: 3\nwave: 1\n---\n# Plan\n');
+    fs.writeFileSync(path.join(dir, 'GSD-02.01-03-SUMMARY.md'), '# Summary\n');
+    fs.writeFileSync(path.join(dir, 'GSD-02.01-CONTEXT.md'), '# Context\n');
+    fs.writeFileSync(path.join(dir, 'GSD-02.01-RESEARCH.md'), '# Research\n');
+    fs.writeFileSync(path.join(dir, 'GSD-02.01-DISCUSSION-LOG.md'), '# Log\n');
+    // Free-form doc — must be left unchanged
+    fs.writeFileSync(path.join(dir, 'ENHANCEMENT-ISSUE.md'), '# Issue\n');
+    gitCommit(tmpDir, 'fixture: dotted milestone-prefixed dir with full stale prefixes');
+
+    // Dry-run: verify the renames strip BOTH project and milestone
+    const dryResult = runUpgrade(tmpDir);
+    assert.ok(dryResult.success, `dry-run failed: ${dryResult.error || dryResult.output}`);
+    const dryJson = parseJson(dryResult);
+    const renames = (dryJson.preview && dryJson.preview.internalFileRenames) || [];
+    const expectRename = (from, to) => {
+      const hit = renames.find(r => r.from === from && r.to === to);
+      assert.ok(hit, `expected rename {from:'${from}', to:'${to}'} in internalFileRenames; got: ${JSON.stringify(renames)}`);
+    };
+    // {PROJECT}-{M}.{P}-{plan}-TYPE.md → {P}-{plan}-TYPE.md
+    expectRename('GSD-02.01-03-PLAN.md', '01-03-PLAN.md');
+    expectRename('GSD-02.01-03-SUMMARY.md', '01-03-SUMMARY.md');
+    // {PROJECT}-{M}.{P}-TYPE.md → {P}-TYPE.md
+    expectRename('GSD-02.01-CONTEXT.md', '01-CONTEXT.md');
+    expectRename('GSD-02.01-RESEARCH.md', '01-RESEARCH.md');
+    expectRename('GSD-02.01-DISCUSSION-LOG.md', '01-DISCUSSION-LOG.md');
+
+    // CRITICAL: no target may retain a project prefix
+    for (const r of renames) {
+      assert.ok(!/^GSD-/.test(r.to), `target ${r.to} must NOT retain GSD- prefix (from ${r.from})`);
+    }
+
+    // --apply: verify on-disk
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `apply failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true);
+
+    const newDir = path.join(tmpDir, '.planning', 'phases', 'GSD.02-01-migration');
+    assert.ok(fs.existsSync(newDir), `GSD.02-01-migration must exist; phases: ${fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).join(',')}`);
+    assert.ok(fs.existsSync(path.join(newDir, '01-03-PLAN.md')), '01-03-PLAN.md must exist (no prefix)');
+    assert.ok(fs.existsSync(path.join(newDir, '01-03-SUMMARY.md')), '01-03-SUMMARY.md must exist (no prefix)');
+    assert.ok(fs.existsSync(path.join(newDir, '01-CONTEXT.md')), '01-CONTEXT.md must exist (no prefix)');
+    assert.ok(fs.existsSync(path.join(newDir, '01-RESEARCH.md')), '01-RESEARCH.md must exist (no prefix)');
+    assert.ok(fs.existsSync(path.join(newDir, '01-DISCUSSION-LOG.md')), '01-DISCUSSION-LOG.md must exist (no prefix)');
+    // Stale prefixed forms must be gone
+    assert.ok(!fs.existsSync(path.join(newDir, 'GSD-02.01-03-SUMMARY.md')), 'stale GSD-02.01-03-SUMMARY.md must be gone');
+    assert.ok(!fs.existsSync(path.join(newDir, 'GSD-02.01-CONTEXT.md')), 'stale GSD-02.01-CONTEXT.md must be gone');
+    // Free-form doc untouched
+    assert.ok(fs.existsSync(path.join(newDir, 'ENHANCEMENT-ISSUE.md')), 'ENHANCEMENT-ISSUE.md must be unchanged');
+
+    // No file in the migrated dir retains a project prefix
+    for (const f of fs.readdirSync(newDir)) {
+      assert.ok(!/^GSD-/.test(f), `migrated file ${f} must NOT retain GSD- prefix`);
+    }
+  });
+
   test('[gap1+gap2] idempotence: second --apply on migrated bare-int-dir project is no-op', () => {
     // Full scenario: bare-int dir under ## vN.M heading, internal files stale.
     // After first --apply everything is migrated.

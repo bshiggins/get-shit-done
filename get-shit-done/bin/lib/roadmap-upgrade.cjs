@@ -948,8 +948,14 @@ function computeMigrationPlan(cwd) {
   for (const r of paddingRenames) {
     dirsToRename.push({ from: r.from, to: r.to });
     const phaseDirAbs = path.join(cwd, '.planning', 'phases', r.from);
+    // Gap 2 fix: normalize ALL internal files to canonical no-prefix form.
+    // normalizeToCanonical=true strips both the project prefix AND the milestone
+    // component, so `{PROJECT}-{M}.{P}-{plan}-TYPE.md` → `{P}-{plan}-TYPE.md` for
+    // dotted milestone-prefixed dirs (not just bare-integer / Option-B dirs).
+    // r.newPhaseId is the canonical phase token (e.g. '01' for GSD-02.01 → GSD.02-01).
+    const effectiveCode = r.parsed.projectCode || projectCode;
     const fileRenames = computeInternalFileRenames(
-      phaseDirAbs, r.from, r.oldPhaseId, r.newPhaseId, r.parsed.projectCode
+      phaseDirAbs, r.from, r.oldPhaseId, r.newPhaseId, effectiveCode, true
     );
     for (const fr of fileRenames) internalFileRenames.push(fr);
   }
