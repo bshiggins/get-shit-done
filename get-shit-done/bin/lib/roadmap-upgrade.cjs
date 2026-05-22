@@ -682,32 +682,25 @@ function walkPlanningMdFiles(planningRoot) {
 }
 
 // Compute cross-ref content rewrites across all .md files in .planning/
+// Only applies LITERAL dir-name swaps (e.g. "GSD-02.02-foo" → "GSD.02-02-foo").
+// Does NOT apply bare phase-token regex replacements across free-text bodies —
+// those over-fire on prose display examples (e.g. `[CK.02] 02.02-00` in CONTEXT docs).
+// Literal dir-name tokens are long enough to be unique; bare token regexes are not safe.
 function computeCrossRefBulkRewrites(cwd, paddingRenames) {
   if (paddingRenames.length === 0) return [];
   const planningRoot = path.join(cwd, '.planning');
   const literalSwaps = [];
-  const bareRegexes = [];
 
   for (const r of paddingRenames) {
     literalSwaps.push({ old: r.from, new: r.to });
-    const stripped = r.oldPhaseId.replace(/^0+/, '');
-    for (const variant of new Set([r.oldPhaseId, stripped].filter(Boolean))) {
-      const escaped = variant.replace(/\./g, '\\.');
-      bareRegexes.push({
-        regex: new RegExp(`(?<![\\d.])${escaped}-(?=[0-9A-Z])`, 'g'),
-        replacement: `${r.newPhaseId}-`,
-      });
-    }
   }
   literalSwaps.sort((a, b) => b.old.length - a.old.length);
-  bareRegexes.sort((a, b) => b.regex.source.length - a.regex.source.length);
 
   const rewrites = [];
   for (const mdAbs of walkPlanningMdFiles(planningRoot)) {
     let content = fs.readFileSync(mdAbs, 'utf8');
     const original = content;
     for (const s of literalSwaps) content = content.split(s.old).join(s.new);
-    for (const p of bareRegexes) content = content.replace(p.regex, p.replacement);
     if (content !== original) {
       rewrites.push({ file: path.relative(planningRoot, mdAbs), newContent: content });
     }

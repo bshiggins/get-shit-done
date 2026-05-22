@@ -1053,6 +1053,51 @@ describe('roadmap upgrade --convention bracket', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD-03-bar')), 'old MXTD-03-bar must be gone');
   });
 
+  // ─── Bug 3: cross-ref rewrite scoped to structured positions only ──────
+
+  test('[bug3] prose display example in doc body is byte-unchanged after migrating same-token phase', () => {
+    // A CONTEXT doc contains a grammar display example: `[XX.02] 02.02-00`
+    // When migrating a phase whose token is `02.02`, the old bare-regex path would
+    // replace `02.02-` globally, mangling prose examples like `02.02-00` to `02-00`.
+    // After the fix: only literal dir-name swaps are applied (no bare phase-token regex);
+    // prose display examples are byte-for-byte unchanged.
+    // The structured ROADMAP heading IS rewritten (literal replacement applies there via
+    // the roadmapEdits path, which is unaffected by this change).
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 2.02: Context\n');
+    writeConfig(tmpDir, { project_code: 'XX' });
+
+    const dir = path.join(tmpDir, '.planning', 'phases', 'XX-02.02-context');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'XX-02.02-CONTEXT.md'), '# Context\n');
+
+    // Write a separate doc with a prose display example that should NOT be rewritten.
+    // This simulates a CONTEXT.md or RESEARCH.md that documents the grammar itself.
+    const proseContent = [
+      '# Research',
+      '',
+      'The bracket grammar uses the form `[CK.02] 02.02-00` as display example.',
+      'See also [XX.02] 02.02-00 in the grammar reference.',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(dir, 'RESEARCH.md'), proseContent);
+    gitCommit(tmpDir, 'fixture: phase with prose grammar display example');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `apply failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true, `apply must succeed; got: ${JSON.stringify(json)}`);
+
+    // ROADMAP heading IS rewritten (structured position via roadmapEdits path)
+    const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+    assert.match(roadmap, /### \[XX\.02\]/, 'ROADMAP heading must be updated to bracket form');
+    assert.ok(!roadmap.includes('Phase 2.02:'), 'ROADMAP must not retain legacy Phase 2.02 heading');
+
+    // Prose doc is byte-for-byte unchanged — the `02.02-00` display example must NOT become `02-00`
+    const newDir = path.join(tmpDir, '.planning', 'phases', 'XX.02-02-context');
+    const proseAfter = fs.readFileSync(path.join(newDir, 'RESEARCH.md'), 'utf8');
+    assert.equal(proseAfter, proseContent, 'prose display example in RESEARCH.md must be byte-unchanged after migration');
+  });
+
   test('[gap1+gap2] idempotence: second --apply on migrated bare-int-dir project is no-op', () => {
     // Full scenario: bare-int dir under ## vN.M heading, internal files stale.
     // After first --apply everything is migrated.
