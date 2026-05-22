@@ -317,24 +317,27 @@ function migrateRoadmapPhaseId(phaseId, sectionMilestoneVersion) {
     return { milestonePadded, phaseToken: phaseTokenPadded };
   }
 
-  // Case 1: bare integer (e.g. '2', '3A') → milestone = integer, phase token = padded integer
+  // Case 1: bare integer (e.g. '2', '3A') → the integer is the PHASE number.
   const bareM = phaseId.match(ROADMAP_LEGACY_RE);
   if (bareM) {
     const milestoneInt = bareM[1];
     const letter = bareM[2] || '';
     const phasePadded = milestoneInt.padStart(2, '0') + letter;
 
-    // Gap 1: derive milestone from enclosing section if provided
+    // Milestone signal precedence:
+    //   1. enclosing `## vN.M` section → milestone = section major (gap #2; real GSD
+    //      v1.0 Phase 1 + Phase 2 both → milestone 01).
     if (sectionMilestoneVersion) {
-      // Extract the major milestone integer from vN.M → N → padded
       const sectionMajor = sectionMilestoneVersion.match(/^(\d+)/)?.[1];
       if (sectionMajor) {
         const milestonePadded = sectionMajor.padStart(2, '0');
         return { milestonePadded, phaseToken: phasePadded };
       }
     }
-    // Fallback: milestone = phase integer (existing behavior)
-    return { milestonePadded: phasePadded.replace(/[A-Z]$/, ''), phaseToken: phasePadded };
+    //   2. no signal → DEFAULT milestone 01, the integer is the phase
+    //      (Brandon 2026-05-22: single-milestone projects with sequential phases —
+    //      `### Phase 5:` → `[UC.01] 05`, NOT a separate milestone per integer).
+    return { milestonePadded: '01', phaseToken: phasePadded };
   }
 
   // Case 2: all-dot form (e.g. '2.4.3', '2.1') → milestone = first part, phase token = rest
@@ -615,8 +618,10 @@ function scanRoadmapPhaseEntries(roadmap) {
     const headingMatch = line.match(/^(#{2,4})\s*(?:\[[^\]]+\]\s*)?(?:Phase\s+)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:\s*([^\n]+)$/);
     if (headingMatch) {
       const fullLine = line;
-      // Skip already-bracket headings (have `[project.milestone]` prefix after hashes)
-      if (/^#{2,4}\s*\[/.test(fullLine)) continue;
+      // Idempotence: skip headings already in NEW bracket form (`### [PROJECT.MM] …`,
+      // bracket WITH a milestone dot). Old `### [GSD] Phase N` form (no dot) is NOT
+      // skipped — it still needs migration (gap #2).
+      if (/^#{2,4}\s*\[[A-Z]{1,6}\.\d+\]/.test(fullLine)) continue;
       entries.push({
         hashes: headingMatch[1],
         phaseId: headingMatch[2],
@@ -884,18 +889,20 @@ function computeMigrationPlan(cwd) {
     const phaseEntries = scanRoadmapPhaseEntries(roadmap);
 
     for (const h of phaseEntries) {
-      // Gap 1: pass section milestone version ONLY for bold-bullet phase entries.
-      // Heading-form entries (###) use the old fallback (milestone=phase) to preserve
-      // backward compatibility with existing ROADMAP heading formats.
-      const sectionMilestone = h.isBoldBullet ? (h.milestoneSectionVersion || null) : null;
+      // Gap 2: pass the enclosing `## vN.M` section milestone for ALL entries
+      // (heading + bullet). For bare-integer phase IDs this drives the milestone
+      // so a multi-phase milestone derives correctly (Phase 2 under v1.0 → milestone
+      // 01, not 02). For all-dot IDs the section is ignored (milestone is the first
+      // dotted segment), so this is a safe no-op there.
+      const sectionMilestone = h.milestoneSectionVersion || null;
       const result = migrateRoadmapPhaseId(h.phaseId, sectionMilestone);
       if (result === null) continue;
       const { milestonePadded, phaseToken } = result;
-      // Bold bullets: in-place token swap on the raw line (preserve structure +
-      // prose). Heading-form entries: rewrite the whole heading to bracket form.
-      const oldHeading = h.isBoldBullet
-        ? h.rawLine
-        : `${h.hashes} Phase ${h.phaseId}: ${h.name}`;
+      // Match the EXACT original line on both paths (h.rawLine preserves any
+      // existing `[GSD]` bracket the reconstruction would otherwise drop — gap #2).
+      // Bold bullets: in-place token swap (preserve structure + prose).
+      // Heading-form: rewrite the whole heading to bracket form.
+      const oldHeading = h.rawLine;
       const newHeading = h.isBoldBullet
         ? buildBracketBullet(h.rawLine, h.phaseId, projectCode, milestonePadded, phaseToken)
         : buildBracketHeading(h.hashes, projectCode, milestonePadded, phaseToken, h.name);
@@ -913,10 +920,15 @@ function computeMigrationPlan(cwd) {
   // Map each rename target to matching dirs on disk.
   // A dir is in-scope when its phase-ID portion exactly matches the legacy
   // ROADMAP id. ONLY applies to bare-integer ROADMAP headings.
+  // Gap #5: a phase often has TWO ROADMAP entries (a summary bullet + a detail
+  // heading) with the same oldPhaseId; without dedup the same dir gets scheduled
+  // for rename twice → the second rename fails on apply (src already moved).
+  const scheduledDirs = new Set();
   for (const edit of roadmapEdits) {
     // Only run dir-matching for bare-integer ROADMAP IDs.
     if (!ROADMAP_LEGACY_RE.test(edit.oldPhaseId)) continue;
     for (const dirName of dirs) {
+      if (scheduledDirs.has(dirName)) continue; // already scheduled by an earlier edit
       const parsed = parsePhaseDirName(dirName);
       if (!parsed) continue;
       // Skip bracket-form dirs (already migrated)
@@ -938,6 +950,7 @@ function computeMigrationPlan(cwd) {
 
       if (dirName === newDirName) continue; // already migrated
       dirsToRename.push({ from: dirName, to: newDirName });
+      scheduledDirs.add(dirName); // gap #5: don't re-schedule from a duplicate edit
 
       // Gap 2: normalize internal files for bare-int dirs using the canonical normalize path.
       // Use the OLD dirName for phaseDir — apply pipeline renames files BEFORE dirs,

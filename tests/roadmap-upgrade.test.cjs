@@ -84,16 +84,17 @@ describe('roadmap upgrade --convention bracket', () => {
     assert.ok(json.dirsRenamed >= 2, `expected >=2 dirs renamed, got ${json.dirsRenamed}`);
     assert.equal(json.convention, 'bracket');
 
-    // Verify FS state: bracket form = GSD.MM-PP-slug (dot between project+milestone)
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-foo')), 'GSD-02-foo should be renamed to GSD.02-02-foo (bracket form)');
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.03-03-bar')), 'GSD-03-bar should be renamed to GSD.03-03-bar (bracket form)');
+    // Verify FS state: bracket form = GSD.MM-PP-slug (dot between project+milestone).
+    // Both phases sit under `## v2.0` → milestone derives from the section (02);
+    // the bare integer is the PHASE number (Phase 2 → phase 02, Phase 3 → phase 03).
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-foo')), 'GSD-02-foo → GSD.02-02-foo (milestone 02 from section, phase 02)');
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-03-bar')), 'GSD-03-bar → GSD.02-03-bar (milestone 02 from section, phase 03)');
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-02-foo')), 'old GSD-02-foo should be gone');
 
-    // ROADMAP heading rewritten to bracket form (no "Phase" keyword, bracket prefix)
-    // Bare-integer Phase N → [GSD.NN] NN: Name (no sub-index suffix)
+    // ROADMAP headings rewritten to bracket form (no "Phase" keyword, bracket prefix).
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
     assert.match(roadmap, /### \[GSD\.02\] 02: Foo/);
-    assert.match(roadmap, /### \[GSD\.03\] 03: Bar/);
+    assert.match(roadmap, /### \[GSD\.02\] 03: Bar/);
 
     // Config flag set to 'bracket'
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8'));
@@ -141,12 +142,14 @@ describe('roadmap upgrade --convention bracket', () => {
   });
 
   test('rollback: mid-migration fault triggers atomic rollback to pre-migration state', () => {
-    // Inject fault: pre-create the rename target dir `GSD.03-03-bar` alongside
+    // Inject fault: pre-create the rename target dir `GSD.01-03-bar` alongside
     // the legacy `GSD-03-bar` source. The migration plans renames for both
-    // Phase 2 and Phase 3; the second (`git mv GSD-03-bar GSD.03-03-bar`) fails
+    // Phase 2 and Phase 3; the second (`git mv GSD-03-bar GSD.01-03-bar`) fails
     // because the destination already exists. The catch-block rolls back via
     // `git reset --hard <sentinel>`, restoring the first (already-completed)
     // rename of GSD-02-foo too. End state: pre-migration baseline.
+    // (No `## vN.M` section → milestone defaults to 01, integer is the phase:
+    // Phase 2 → GSD.01-02-foo, Phase 3 → GSD.01-03-bar.)
     writeRoadmap(tmpDir,
       '# Roadmap\n\n### Phase 2: Foo\n\n### Phase 3: Bar\n'
     );
@@ -154,8 +157,7 @@ describe('roadmap upgrade --convention bracket', () => {
     mkPhaseDir(tmpDir, 'GSD-02-foo');
     mkPhaseDir(tmpDir, 'GSD-03-bar');
     // Collision target — a file (not a dir) at the rename destination.
-    // bracket collision target uses the bracket form GSD.03-03-bar
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', 'GSD.03-03-bar'), 'collision sentinel');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', 'GSD.01-03-bar'), 'collision sentinel');
     gitCommit(tmpDir, 'fixture: rollback bait (file at rename destination)');
 
     // Capture pre-migration ROADMAP + dir set for rollback verification
@@ -215,15 +217,16 @@ describe('roadmap upgrade --convention bracket', () => {
     const json = parseJson(result);
     assert.equal(json.success, true);
 
-    // bracket: non-sentinel renamed to bracket form; sentinel left alone
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-foo')), 'non-sentinel should migrate to GSD.02-02-foo (bracket form)');
+    // bracket: non-sentinel renamed to bracket form; sentinel left alone.
+    // No section → milestone 01, integer is the phase: Phase 2 → GSD.01-02-foo.
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.01-02-foo')), 'non-sentinel should migrate to GSD.01-02-foo (bracket form)');
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-999.1-backlog')), 'sentinel phase dir should NOT be renamed');
 
     // ROADMAP heading for sentinel unchanged; non-sentinel gets bracket form
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
     assert.match(roadmap, /### Phase 999\.1: Backlog/);
-    // bracket heading has no "Phase" keyword; bare Phase 2 → [GSD.02] 02
-    assert.match(roadmap, /### \[GSD\.02\] 02: Foo/);
+    // bracket heading has no "Phase" keyword; bare Phase 2 → [GSD.01] 02
+    assert.match(roadmap, /### \[GSD\.01\] 02: Foo/);
   });
 
   test('deep-decomp: Phase 2.4.3 migrates to bracket form [TEST.02] 02-04.03', () => {
@@ -336,9 +339,10 @@ describe('roadmap upgrade --convention bracket', () => {
   });
 
   test('[bracket] GSD-own bare-integer edge case: GSD-01-banners-slug -> GSD.01-01-banners-slug', () => {
-    // GSD's own dirs use bare-integer phase IDs (GSD-01-foo, GSD-02-bar, ...).
-    // These are project-prefixed bare-integer phases with no milestone dot.
-    // The migrator should map the bare integer to its milestone, producing GSD.01-01-banners-slug.
+    // GSD's own dirs use bare-integer phase IDs (GSD-01-banners, GSD-02-auth, ...).
+    // These are project-prefixed bare-integer phases with no milestone dot and no
+    // `## vN.M` section → milestone defaults to 01, the integer is the PHASE:
+    // Phase 1 → GSD.01-01-banners, Phase 2 → GSD.01-02-auth.
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 1: Banners\n\n### Phase 2: Auth\n');
     writeConfig(tmpDir, { project_code: 'GSD' });
     mkPhaseDir(tmpDir, 'GSD-01-banners');
@@ -356,8 +360,8 @@ describe('roadmap upgrade --convention bracket', () => {
       'GSD-01-banners should be renamed to GSD.01-01-banners (bracket form)'
     );
     assert.ok(
-      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.02-02-auth')),
-      'GSD-02-auth should be renamed to GSD.02-02-auth (bracket form)'
+      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.01-02-auth')),
+      'GSD-02-auth should be renamed to GSD.01-02-auth (milestone 01, phase 02)'
     );
     assert.ok(
       !fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-01-banners')),
@@ -808,8 +812,8 @@ describe('roadmap upgrade --convention bracket', () => {
   test('[gap2] free-form docs with no phase-id prefix are left unchanged', () => {
     // Files that don't start with a phase-id token and don't have a TYPE suffix
     // matching the phase-artifact pattern must be left completely alone.
-    // Note: heading-form phase entries (### Phase N:) use fallback milestone derivation
-    // (milestone = phase integer), so Phase 4 → milestone 04 → dir XYZ.04-04-slug.
+    // Note: no `## vN.M` section → milestone defaults to 01, the integer is the
+    // phase, so Phase 4 → milestone 01, phase 04 → dir FRD.01-04-docs.
     writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 4: Docs\n');
     writeConfig(tmpDir, { project_code: 'FRD' });
 
@@ -827,9 +831,9 @@ describe('roadmap upgrade --convention bracket', () => {
     const json = parseJson(result);
     assert.equal(json.success, true);
 
-    // Phase 4 heading-form → milestone=04 (fallback), dir = FRD.04-04-docs
-    const newDir = path.join(tmpDir, '.planning', 'phases', 'FRD.04-04-docs');
-    assert.ok(fs.existsSync(newDir), `FRD.04-04-docs must exist after migration; phases: ${fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).join(',')}`);
+    // Phase 4, no section → milestone 01, phase 04 → dir = FRD.01-04-docs
+    const newDir = path.join(tmpDir, '.planning', 'phases', 'FRD.01-04-docs');
+    assert.ok(fs.existsSync(newDir), `FRD.01-04-docs must exist after migration; phases: ${fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).join(',')}`);
     // Free-form docs must exist unchanged
     assert.ok(fs.existsSync(path.join(newDir, 'ENHANCEMENT-ISSUE.md')), 'ENHANCEMENT-ISSUE.md must be unchanged');
     assert.ok(fs.existsSync(path.join(newDir, 'CAREKIT-DOGFOOD-FINDINGS.md')), 'CAREKIT-DOGFOOD-FINDINGS.md must be unchanged');
@@ -940,13 +944,14 @@ describe('roadmap upgrade --convention bracket', () => {
     // Capture pre-migration state
     const roadmapBefore = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
 
-    // Inject collision: pre-create RBCK.03-03-bar as a FILE (not a dir) at the phases level.
-    // When the migrator tries to rename dir RBCK-03-bar → RBCK.03-03-bar, fs.renameSync
-    // will throw ENOTDIR (cannot rename directory onto existing file on macOS/Linux).
-    // This failure happens AFTER the ROADMAP heading edits have already been written,
-    // proving that the content-backup rollback (not git reset --hard) restores the state.
+    // Inject collision: pre-create RBCK.01-03-bar as a FILE (not a dir) at the phases level.
+    // (No section → milestone 01: Phase 3 → RBCK.01-03-bar.) When the migrator tries to
+    // rename dir RBCK-03-bar → RBCK.01-03-bar, fs.renameSync will throw ENOTDIR (cannot
+    // rename directory onto existing file on macOS/Linux). This failure happens AFTER the
+    // ROADMAP heading edits have already been written, proving that the content-backup
+    // rollback (not git reset --hard) restores the state.
     fs.writeFileSync(
-      path.join(tmpDir, '.planning', 'phases', 'RBCK.03-03-bar'),
+      path.join(tmpDir, '.planning', 'phases', 'RBCK.01-03-bar'),
       'collision sentinel'
     );
 
@@ -963,7 +968,7 @@ describe('roadmap upgrade --convention bracket', () => {
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'RBCK-03-bar')), 'RBCK-03-bar must still exist after rollback');
 
     // No new bracket dirs should have been created (first rename rolled back too)
-    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'RBCK.02-02-foo')), 'RBCK.02-02-foo must NOT exist (partial rename rolled back)');
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'RBCK.01-02-foo')), 'RBCK.01-02-foo must NOT exist (partial rename rolled back)');
   });
 
   // ─── Bug 1: git mv fallback for untracked files ───────────────────────
@@ -994,8 +999,8 @@ describe('roadmap upgrade --convention bracket', () => {
 
     // Dir must be renamed via fs fallback
     assert.ok(
-      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'UMVD.02-02-foo')),
-      'UMVD.02-02-foo must exist after fs-fallback rename'
+      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'UMVD.01-02-foo')),
+      'UMVD.01-02-foo must exist after fs-fallback rename'
     );
     assert.ok(
       !fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'UMVD-02-foo')),
@@ -1003,7 +1008,7 @@ describe('roadmap upgrade --convention bracket', () => {
     );
 
     // Internal file must be renamed via fs fallback
-    const newDir = path.join(tmpDir, '.planning', 'phases', 'UMVD.02-02-foo');
+    const newDir = path.join(tmpDir, '.planning', 'phases', 'UMVD.01-02-foo');
     assert.ok(
       fs.existsSync(path.join(newDir, '02-01-PLAN.md')),
       '02-01-PLAN.md must exist (renamed from UMVD-02-01-PLAN.md via fs fallback)'
@@ -1015,7 +1020,7 @@ describe('roadmap upgrade --convention bracket', () => {
 
     // ROADMAP heading rewritten
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
-    assert.match(roadmap, /### \[UMVD\.02\] 02: Foo/, 'ROADMAP heading must be updated to bracket form');
+    assert.match(roadmap, /### \[UMVD\.01\] 02: Foo/, 'ROADMAP heading must be updated to bracket form');
   });
 
   test('[bug1] mixed tracked/untracked: tracked file uses git mv, untracked uses fs.renameSync', () => {
@@ -1047,8 +1052,8 @@ describe('roadmap upgrade --convention bracket', () => {
     assert.equal(json.success, true, `apply must succeed; got: ${JSON.stringify(json)}`);
 
     // Both dirs must be renamed regardless of tracking status
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD.02-02-foo')), 'MXTD.02-02-foo must exist');
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD.03-03-bar')), 'MXTD.03-03-bar must exist');
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD.01-02-foo')), 'MXTD.01-02-foo must exist');
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD.01-03-bar')), 'MXTD.01-03-bar must exist');
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD-02-foo')), 'old MXTD-02-foo must be gone');
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'MXTD-03-bar')), 'old MXTD-03-bar must be gone');
   });
@@ -1421,5 +1426,52 @@ describe('bold-bullet phase entries preserved, not converted to headings (gap #3
     assert.ok(!/Phase 2\.1\b/.test(rm), 'no leftover "Phase 2.1" old-form in ROADMAP');
     // The Phase-Details entry remains a proper ### heading
     assert.match(rm, /^### \[CK\.02\] 01: Business Listings$/m, 'detail heading migrated to ### bracket form');
+  });
+});
+
+// ─── Gap #2: heading-form entries — old-bracket skip + section-milestone derive ─
+//
+// v1.0-shaped ROADMAPs carry old-bracket bare-integer detail headings
+// (`### [GSD] Phase 1:`). Two prior bugs: (a) the scanner skipped ANY bracketed
+// heading, dropping old-form `[GSD]` headings entirely; (b) heading-form entries
+// ignored the enclosing `## vN.M` milestone, so a multi-phase milestone derived
+// the wrong milestone (Phase 2 → milestone 02 instead of 01). Plus oldHeading was
+// reconstructed without the original bracket, so the replace wouldn't match.
+describe('heading-form entries: old-bracket skip + section-milestone derivation (gap #2)', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  test('--apply migrates old-bracket bare-int headings; multi-phase milestone derives from section', () => {
+    const roadmap = [
+      '# Roadmap',
+      '',
+      '## v1.0 — Foundation',
+      '',
+      '### [GSD] Phase 1: Banners',
+      '**Goal:** a',
+      '',
+      '### [GSD] Phase 2: File Prefix',
+      '**Goal:** b',
+      '',
+      '## v2.0 — Next',
+      '',
+      '### [GSD] Phase 1: Bracket Model',
+      '**Goal:** c',
+      '',
+    ].join('\n');
+    writeRoadmap(tmpDir, roadmap);
+    writeConfig(tmpDir, { project_code: 'GSD' });
+    gitCommit(tmpDir, 'fixture: v1.0 multi-phase + v2.0 old-bracket headings');
+
+    const json = parseJson(runUpgrade(tmpDir, '--apply'));
+    assert.equal(json.success, true, `apply failed: ${JSON.stringify(json)}`);
+    const rm = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+
+    assert.match(rm, /^### \[GSD\.01\] 01: Banners$/m, 'v1.0 Phase 1 → [GSD.01] 01');
+    assert.match(rm, /^### \[GSD\.01\] 02: File Prefix$/m,
+      'v1.0 Phase 2 → [GSD.01] 02 (milestone from section, not phase number)');
+    assert.match(rm, /^### \[GSD\.02\] 01: Bracket Model$/m, 'v2.0 Phase 1 → [GSD.02] 01');
+    assert.ok(!/\] Phase \d/.test(rm), 'no leftover old-bracket "[GSD] Phase N" headings');
   });
 });
