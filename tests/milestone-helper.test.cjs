@@ -113,87 +113,87 @@ describe('getMilestoneFromPhaseId', () => {
 // ─── getPhaseDirFromPhaseId ─────────────────────────────────────────────────
 
 describe('getPhaseDirFromPhaseId', () => {
-  // ── Plan 11 (D-20): one-hyphen-then-dots canonical form ───────────────────
+  // ── Bracket model (GSD-02.02): Option-B on-disk form ─────────────────────
+  // The D-20 one-hyphen flip is REVERTED. Emit form is now:
+  //   {projectCode}.{milestone}-{allDotPhaseToken}-{slug}
+  // The milestone (leading int of the phase token) is lifted into the prefix;
+  // the phase token itself stays all-dot (no internal hyphen).
 
-  test('[D-20] phaseId + phaseName + projectCode produces one-hyphen dir', () => {
-    // 2-01 → one hyphen after milestone integer, padded
-    const result = getPhaseDirFromPhaseId('2-1', 'foo bar', 'GSD');
-    assert.equal(result, 'GSD-02-01-foo-bar');
+  test('[bracket] phaseId + phaseName + projectCode produces bracket-prefix dir', () => {
+    // CK.02-02.01-foo-bar: project.milestone prefix, then full allDot token, then slug
+    const result = getPhaseDirFromPhaseId('2.1', 'foo bar', 'CK');
+    assert.equal(result, 'CK.02-02.01-foo-bar');
   });
 
-  test('[D-20] unpadded dot input is tolerated (legacy backwards-compat)', () => {
-    // '2.1' legacy all-dot form → '02-01-foo-bar' (first sep becomes hyphen)
+  test('[bracket] no projectCode → bare all-dot phase token with slug', () => {
+    // No project code → no milestone prefix; just allDotToken-slug
     const result = getPhaseDirFromPhaseId('2.1', 'foo bar', '');
-    assert.equal(result, '02-01-foo-bar');
+    assert.equal(result, '02.01-foo-bar');
   });
 
-  test('[D-20] deep 3-level: 2.4.3 → 02-04.03 (ONLY first sep is hyphen, deeper are dots)', () => {
-    // This is the critical D-20 assertion: NOT 02-04-03
-    const result = getPhaseDirFromPhaseId('2.4.3', null);
-    assert.equal(result, '02-04.03');
-    // Also verify exactly ONE hyphen in the phase-token portion
-    const token = result; // no slug appended when phaseName is null
-    const hyphens = token.split('-').length - 1;
-    assert.equal(hyphens, 1, `expected exactly 1 hyphen in '${token}', got ${hyphens}`);
+  test('[bracket] null phaseName + projectCode → bare all-dot phase token (no slug, no prefix)', () => {
+    // phaseName=null → return bare allDotPadded token only (no prefix, no slug)
+    const result = getPhaseDirFromPhaseId('2.1', null, '');
+    assert.equal(result, '02.01');
   });
 
-  test('[D-20] deep 3-level with project code: 2.4.3 → GSD-02-04.03-slug', () => {
-    const result = getPhaseDirFromPhaseId('2.4.3', 'some slug', 'GSD');
-    assert.equal(result, 'GSD-02-04.03-some-slug');
-    // Phase token portion between project_code and slug has exactly ONE hyphen
-    const tokenPart = result.replace(/^GSD-/, '').replace(/-some-slug$/, '');
-    const tokenHyphens = tokenPart.split('-').length - 1;
-    assert.equal(tokenHyphens, 1, `expected exactly 1 hyphen in token '${tokenPart}', got ${tokenHyphens}`);
+  test('[bracket] deep 3-level: 2.4.3 → 02.04.03 (all-dot preserved, NO hyphen flip)', () => {
+    // D-20 flip is GONE. All dots preserved in phase token.
+    const result = getPhaseDirFromPhaseId('2.4.3', null, '');
+    assert.equal(result, '02.04.03');
+    // Verify NO hyphens in the bare token
+    const hyphens = result.split('-').length - 1;
+    assert.equal(hyphens, 0, `expected 0 hyphens in bare token '${result}', got ${hyphens}`);
   });
 
-  test('[D-20] 4-level input 2.4.3.7 → 02-04.03.07 (ONLY first sep hyphen)', () => {
-    const result = getPhaseDirFromPhaseId('2.4.3.7', null);
-    assert.equal(result, '02-04.03.07');
+  test('[bracket] deep 3-level with project code: 2.4.3 + CK → CK.02-02.04.03-slug', () => {
+    const result = getPhaseDirFromPhaseId('2.4.3', 'some slug', 'CK');
+    assert.equal(result, 'CK.02-02.04.03-some-slug');
   });
 
-  test('[D-20] getMilestoneFromPhaseId still works with new hyphen form input', () => {
-    // New hyphen-form IDs must still yield correct milestones
-    assert.equal(getMilestoneFromPhaseId('2-01'), 'v2.0');
-    assert.equal(getMilestoneFromPhaseId('02-04.03'), 'v2.0');
-    assert.equal(getMilestoneFromPhaseId('999-01'), null); // sentinel preserved
+  test('[bracket] 4-level input 2.4.3.7 → 02.04.03.07 (all-dot, no flip)', () => {
+    const result = getPhaseDirFromPhaseId('2.4.3.7', null, '');
+    assert.equal(result, '02.04.03.07');
   });
 
-  test('[D-20] extractPhaseToken strips project_code and returns one-hyphen token', () => {
-    // CK-02-04.03-attorney-flow → 02-04.03
-    assert.equal(extractPhaseToken('CK-02-04.03-attorney-flow'), '02-04.03');
-    // GSD-02-01-foo → 02-01
-    assert.equal(extractPhaseToken('GSD-02-01-foo'), '02-01');
-    // Plain token without project_code
-    assert.equal(extractPhaseToken('02-01-foo'), '02-01');
+  test('[bracket] legacy hyphen-form input accepted (backwards-compat): 2-1 → 02.01', () => {
+    // Input form '2-1' is pre-normalized to all-dot before processing
+    const result = getPhaseDirFromPhaseId('2-1', null, '');
+    assert.equal(result, '02.01');
   });
 
-  // ── D-20 defensive slug guard ─────────────────────────────────────────────
+  test('[bracket] getMilestoneFromPhaseId still works with all-dot phase tokens', () => {
+    // getMilestoneFromPhaseId derives from the top integer — model-agnostic
+    assert.equal(getMilestoneFromPhaseId('2.01'), 'v2.0');
+    assert.equal(getMilestoneFromPhaseId('02.04.03'), 'v2.0');
+    assert.equal(getMilestoneFromPhaseId('999.01'), null); // sentinel preserved
+  });
 
-  test('[D-20] slug guard: digit-leading slug gets p- prefix (e.g. "404 page" → dir with p-prefix)', () => {
-    // getPhaseDirFromPhaseId calls generatePhaseSlug internally.
-    // '404 page' → slug '404-page' → first segment '404' is pure-numeric
-    // → guarded to 'p-404-page' so parser cannot mistake it for a phase sub-index.
-    const result = getPhaseDirFromPhaseId('2-01', '404 page', 'GSD');
-    // The slug part must start with a non-digit (defensive guard fired)
-    const slugPart = result.replace(/^GSD-02-01-/, '');
+  // ── D-20 defensive slug guard (unchanged — still needed) ─────────────────
+
+  test('[bracket] slug guard: digit-leading slug gets p- prefix', () => {
+    // generatePhaseSlug guard still applies: '404 page' → 'p-404-page'
+    const result = getPhaseDirFromPhaseId('2.01', '404 page', 'CK');
+    // Expect: CK.02-02.01-p-404-page
+    const slugPart = result.replace(/^CK\.02-02\.01-/, '');
     assert.ok(
       !/^\d/.test(slugPart),
       `Expected slug part '${slugPart}' NOT to start with a digit (defensive guard should have fired)`
     );
-    assert.equal(result, 'GSD-02-01-p-404-page');
+    assert.equal(result, 'CK.02-02.01-p-404-page');
   });
 
-  test('[D-20] slug guard: normal slug (not digit-leading) is unchanged', () => {
-    // 'attorney flow' → slug 'attorney-flow' → first segment 'attorney' is NOT numeric → no guard
-    const result = getPhaseDirFromPhaseId('2-01', 'attorney flow', 'GSD');
-    assert.equal(result, 'GSD-02-01-attorney-flow');
+  test('[bracket] slug guard: normal slug is unchanged', () => {
+    const result = getPhaseDirFromPhaseId('2.01', 'attorney flow', 'CK');
+    assert.equal(result, 'CK.02-02.01-attorney-flow');
   });
 
-  // ── Pre-D-20 existing tests preserved ────────────────────────────────────
+  // ── Bare token (no project code) ─────────────────────────────────────────
 
-  test('null phaseName returns padded phase ID alone (Assumption A2)', () => {
-    // With D-20: '2.01' → '02-01' (one-hyphen canonical)
-    assert.equal(getPhaseDirFromPhaseId('2.01', null), '02-01');
+  test('null phaseName returns bare all-dot phase token (Assumption A2 — bracket form)', () => {
+    // No D-20 flip: '2.01' → '02.01' (all-dot, no hyphen)
+    assert.equal(getPhaseDirFromPhaseId('2.01', null), '02.01');
+    assert.equal(getPhaseDirFromPhaseId('2.1', null), '02.01');
   });
 });
 
@@ -256,40 +256,88 @@ describe('phaseTokenMatches (D-21: numeric-segment-tolerant)', () => {
   });
 });
 
-// ─── getPhaseDisplayLabel (D-25) ──────────────────────────────────────────────
+// ─── getPhaseDisplayLabel (GSD-02.02 bracket retarget) ───────────────────────
+//
+// Signature change (option c, LOCKED):
+//   getPhaseDisplayLabel(phaseId, projectCodeWithMilestone)
+// The caller passes the already-joined project.milestone string (e.g. 'CK.02').
+// The function emits '[CK.02] 02.01' — milestone IS inside the bracket.
+// The bracket-model phase token (02.01) does NOT contain the milestone, so it
+// cannot be derived internally — the caller provides the full prefix.
 
 describe('getPhaseDisplayLabel', () => {
-  test('[D-25] basic: project code + simple phase ID → bracketed label', () => {
-    assert.equal(getPhaseDisplayLabel('2-1', 'GSD'), '[GSD] 02-01');
+  test('[bracket] projectCodeWithMilestone + phaseId → [PROJ.MM] allDotToken', () => {
+    // Core bracket assertion: milestone in the bracket, all-dot token after
+    assert.equal(getPhaseDisplayLabel('2.1', 'CK.02'), '[CK.02] 02.01');
   });
 
-  test('[D-25] deep-decomp: 2.4.3 → one-hyphen-then-dots canonical form', () => {
-    assert.equal(getPhaseDisplayLabel('2.4.3', 'CK'), '[CK] 02-04.03');
+  test('[bracket] GSD project form', () => {
+    assert.equal(getPhaseDisplayLabel('2.1', 'GSD.02'), '[GSD.02] 02.01');
   });
 
-  test('[D-25] empty projectCode → no bracket prefix, canonical id only', () => {
-    assert.equal(getPhaseDisplayLabel('2-01', ''), '02-01');
+  test('[bracket] deep phase token: 2.4.3 → [CK.02] 02.04.03 (all-dot token, no hyphen flip)', () => {
+    assert.equal(getPhaseDisplayLabel('2.4.3', 'CK.02'), '[CK.02] 02.04.03');
   });
 
-  test('[D-25] omitted projectCode → no bracket prefix', () => {
-    assert.equal(getPhaseDisplayLabel('2-01'), '02-01');
+  test('[bracket] empty projectCodeWithMilestone → no bracket prefix, bare all-dot token', () => {
+    assert.equal(getPhaseDisplayLabel('2.1', ''), '02.01');
   });
 
-  test('[D-25] result NEVER contains the literal word "Phase"', () => {
-    const result = getPhaseDisplayLabel('2-1', 'GSD');
+  test('[bracket] omitted projectCodeWithMilestone → no bracket prefix', () => {
+    assert.equal(getPhaseDisplayLabel('2.1'), '02.01');
+  });
+
+  test('[bracket] result NEVER contains the literal word "Phase"', () => {
+    const result = getPhaseDisplayLabel('2.1', 'CK.02');
     assert.ok(!result.includes('Phase'), `Expected no "Phase" in "${result}"`);
   });
 
-  test('[D-25] result NEVER contains the literal word "Phase" when no project code', () => {
+  test('[bracket] result NEVER contains the literal word "Phase" when no project code', () => {
     const result = getPhaseDisplayLabel('3.2.1');
     assert.ok(!result.includes('Phase'), `Expected no "Phase" in "${result}"`);
   });
 
-  test('[D-25] legacy all-dot input is tolerated (backwards-compat)', () => {
-    assert.equal(getPhaseDisplayLabel('2.01', 'GSD'), '[GSD] 02-01');
+  test('[bracket] legacy all-dot input tolerated (backwards-compat)', () => {
+    // Input '2.01' normalized → '02.01' (no D-20 flip, just padding)
+    assert.equal(getPhaseDisplayLabel('2.01', 'GSD.02'), '[GSD.02] 02.01');
   });
 
-  test('[D-25] padded input accepted: 02-01 → same canonical form', () => {
-    assert.equal(getPhaseDisplayLabel('02-01', 'GSD'), '[GSD] 02-01');
+  test('[bracket] legacy hyphen-form input tolerated (backwards-compat)', () => {
+    // Input '2-01' pre-normalized → '02.01' (the hyphen form is an input form)
+    assert.equal(getPhaseDisplayLabel('2-01', 'GSD.02'), '[GSD.02] 02.01');
+  });
+});
+
+// ─── extractPhaseToken — bracket-prefix fix (GSD-02.02 Task 2) ───────────────
+//
+// extractPhaseToken(dirName) must parse bracket/Option-B dirs correctly.
+// Bracket form: CK.02-02.01-slug — the '.' in the project prefix breaks the
+// legacy '[A-Z]{1,6}-' branch, causing extractPhaseToken to return garbage.
+// After the narrow fix, a new first branch handles 'CK.02-' prefix and
+// returns the all-dot phase token '02.01'.
+
+describe('extractPhaseToken (bracket-prefix branch)', () => {
+  test('[bracket] CK.02-02.01-slug → 02.01 (new bracket-prefix branch)', () => {
+    assert.equal(extractPhaseToken('CK.02-02.01-slug'), '02.01');
+  });
+
+  test('[bracket] GSD.02-02.02-name → 02.02 (GSD project bracket prefix)', () => {
+    assert.equal(extractPhaseToken('GSD.02-02.02-name'), '02.02');
+  });
+
+  test('[bracket] CK.02-02.04.03-deep-slug → 02.04.03 (deep all-dot phase token)', () => {
+    assert.equal(extractPhaseToken('CK.02-02.04.03-deep-slug'), '02.04.03');
+  });
+
+  test('[bracket] legacy CK-02-04.03-slug still works (no regression on old form)', () => {
+    assert.equal(extractPhaseToken('CK-02-04.03-attorney-flow'), '02-04.03');
+  });
+
+  test('[bracket] plain 02-01-foo still works (no regression on plain one-hyphen)', () => {
+    assert.equal(extractPhaseToken('02-01-foo'), '02-01');
+  });
+
+  test('[bracket] plain 02.01-slug → 02.01 (all-dot numeric form still works)', () => {
+    assert.equal(extractPhaseToken('02.01-slug'), '02.01');
   });
 });
