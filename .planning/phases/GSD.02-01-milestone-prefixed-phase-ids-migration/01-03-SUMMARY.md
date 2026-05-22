@@ -18,7 +18,7 @@ tech_stack:
     - "JSON manifest as single source of truth — generated CJS adapter require()s the manifest at runtime; no inline schema duplication"
 key_files:
   created:
-    - ".planning/phases/GSD-02.01-milestone-prefixed-phase-ids-migration/GSD-02.01-03-SUMMARY.md"
+    - ".planning/phases/GSD.02-01-milestone-prefixed-phase-ids-migration/GSD-02.01-03-SUMMARY.md"
   modified:
     - "sdk/shared/config-schema.manifest.json"
     - "sdk/shared/config-defaults.manifest.json"
