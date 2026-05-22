@@ -1,8 +1,48 @@
 # HANDOFF — get-shit-done
 
-## ✅ STATUS (2026-05-22): bracket model IMPLEMENTED + GSD self-migrated; Wave 3 partial
+## ✅ STATUS (2026-05-22 PM): migrator hardened across real projects; suite fully green; deploy is Brandon's (next week)
 
-Phase **GSD.02-02** (bracket-model re-foundation) is built and green. Branch: `feat/milestone-prefixed-phase-ids`. Suite **9459/9460** (only pre-existing `bug-3164` red). The PIVOT spec below is now the implemented design.
+Phase **GSD.02-02** (bracket-model re-foundation) is built, dogfooded against real projects, and **fully green: suite 9471/9471** (bug-3164 fixed this session). Convention work lives on `feat/milestone-prefixed-phase-ids`; this session's hardening + bug-3164 + auto-prompt enabler are consolidated onto it. The PIVOT spec below is the implemented design.
+
+### This session (PM) — migrator hardening via carekit + cross-project dogfood
+
+The carekit apply dogfood + uc-planner/GSD-v1.0 dry-runs surfaced and fixed **9 migrator gaps** (all TDD, atomic commits):
+1. git stderr noise on untracked renames (ls-files probe stdio suppressed)
+2. old-bracket `### [GSD] Phase N:` headings skipped + wrong milestone (precise skip + section-milestone for all entries + exact rawLine match)
+3. bold bullets corrupted into `###` headings w/ prose loss (in-place token swap)
+4. **bare-integer milestone semantics (Brandon decision):** no `## vN.M` section + no dotted ID → **milestone 01, integer is the PHASE** (`### Phase 5:` → `[UC.01] 05`). Single-milestone projects no longer fragment.
+5. duplicate dir-rename entries (dedup via scheduledDirs)
+6. emoji-marker bullets (`- ➡ **Phase 2.1:`, `- ✓`) skipped (marker-tolerant regex)
+7. non-idempotent file re-stripping (isAlreadyCanonical accepts slugs)
+8. missing artifact types VERIFICATION/REVIEW/UI-REVIEW/EVAL-REVIEW/SECURITY/HUMAN-UAT
+9. unpadded file prefixes (`03.1-CONTEXT.md` in `CK.03-01` dir) not normalized (pad-tolerant compare)
+
+**carekit dogfood result:** disposable worktree, applied clean — 16 dirs / 169 files / 33 ROADMAP edits, **idempotent** (`alreadyMigrated:true`), **zero residual old-form**. Worktree removed (no commits, per Brandon). carekit main untouched.
+
+**bug-3164 fixed:** STATE.md milestone parser now tolerates `**Milestone:** v1.7` (colon inside bold) — was capturing `**`, so the active-milestone-archive never got scanned. Suite went 9466→9471 (all green).
+
+### Auto-prompt deploy model (Brandon, this session)
+
+Deploy is **per-update, not per-repo**: when updated gsd is invoked in any old-form repo it should auto-prompt migrate→check→clean. Enabler shipped: `resolvePhaseIdConvention()` + `GSD_DEFAULT_PHASE_ID_CONVENTION` env var. **The install/deploy MUST export `GSD_DEFAULT_PHASE_ID_CONVENTION=bracket`** (documented in `docs/CONFIGURATION.md`) — then the D-22 drift gate fires on any un-opted-in old-form repo on first invoke. Repo config wins; unset env preserves opt-in (zero blast radius — tests/upstream unaffected).
+
+### Cross-project validation (read-only dry-runs — no new bugs)
+
+uc-planner ✅, lifeos ✅, My Care UC ✅ (ROADMAP-only). **Two project-data caveats (NOT migrator bugs) — hand-fix before/at their migration:**
+- **design-desk**: `project_code` unset in config **and** duplicate half-migrated dirs (`01-extraction-pipeline` AND `DD-01-extraction-pipeline`). Set project_code=DD + delete the stale half before migrating.
+- **TCCC**: lone `00.1-blake-server-access-inserted-urgent` dir not renamed (milestone-00 edge); confirm intent. ROADMAP edits (16) are clean.
+
+### Deferred to Brandon / next week (his explicit calls)
+
+- **Deploy** the new gsd to `~/.claude/get-shit-done/` (auto-deploys on install) — Brandon, next week, after confirming no deploy bugs. Must set `GSD_DEFAULT_PHASE_ID_CONVENTION=bracket`.
+- **Statusline** clean-reinstall to `~/.claude/hooks/` — part of the deploy (Brandon).
+- **Fan-out** across real repos — handled by the auto-prompt on each repo-open post-deploy (NOT manual per-repo).
+
+### PR-prep batch (secondary; gated on `approved-enhancement` on #3712)
+
+- **CHANGELOG `[Unreleased]`** still describes the SUPERSEDED milestone-prefixed model — rewrite to the bracket re-foundation before any PR.
+- **Rewrite issue #3712** from milestone-prefixed framing to the bracket proposal (Brandon-gated; `gh --repo gsd-build/get-shit-done`).
+- **`/gsd:pr-branch`** clean bracket-only diff (Brandon chose clean-diff over full 45-commit history).
+- **STATE.md** (get-shit-done's own, gitignored) history-table plan-IDs cosmetically mangled from an earlier bad apply — non-functional, lives only in the primary checkout. Low-priority sweep.
 
 **DONE this session (all committed):**
 - **Read-side + emit foundation** (Wave 1, `02.02-01`): D-20 hyphen-flip reverted; `getPhaseDisplayLabel(phaseId, projectCodeWithMilestone)` renders `[GSD.02] 02`; `extractPhaseToken` bracket-prefix fix; phase.cjs/core.cjs scan+emit retargeted; D-21 matcher kept.
@@ -14,14 +54,7 @@ Phase **GSD.02-02** (bracket-model re-foundation) is built and green. Branch: `f
 
 **LOCKED grammar additions this session (Brandon):** one-canonical-form EVERYWHERE incl. ROADMAP headings, no literal "Phase" word; `phase_id_convention: 'bracket'`; legacy fallback (no project_code) drops "Phase" too → bare `2.1`; ship `references/phase-id-convention.md` as onboarding.
 
-**DEFERRED to a fresh focused session (Wave 3 Tasks 2-3 + 2 migrator gaps):**
-1. **carekit dogfood** — disposable worktree `~/code/carekit-worktrees/gsd-dogfood`; carekit's `.planning` IS git-tracked → git-mv path applies (clean scale test). The migrator's "any real-world project" bar wants this second test bed.
-2. **Rewrite issue #3712** to the bracket proposal (gated on Brandon approval; `gh --repo gsd-build/get-shit-done`).
-3. **Clean-reinstall statusline** to `~/.claude/hooks/` (HQ-side commit is Brandon's).
-4. **Migrator residual gap A** — git stderr noise: apply functionally completes via fs fallback but `git mv` errors pollute JSON output (`success:false` despite completing). Detect untracked BEFORE attempting git mv.
-5. **Migrator residual gap B** — Phase-Details heading rewrite missed v1.0 bare-integer `### [GSD] Phase N:` headings (hand-fixed this session); generalize the heading-rewrite.
-
-Full detail: `.planning/phases/GSD.02-02-bracket-model-phase-id-convention/02-04-SUMMARY.md`. Rollback SHA `2ce76321`.
+Full detail: `.planning/phases/GSD.02-02-bracket-model-phase-id-convention/02-04-SUMMARY.md`. Pre-PM-session rollback SHA `2ce76321`.
 
 ---
 
