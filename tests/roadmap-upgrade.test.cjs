@@ -1781,3 +1781,109 @@ describe('roadmap upgrade — project_code inference (finding #1)', () => {
     });
   });
 });
+
+// ─── Finding #2: duplicate half-migrated dir collisions (design-desk) ─────────
+//
+// A prior partial migration can leave BOTH a bare `NN-slug` dir AND a prefixed
+// `XX-NN-slug` twin — and both schedule a rename to the SAME canonical
+// `XX.MM-NN-slug` target, which collides on apply. Policy (Brandon): pick the
+// most-canonical dir as SURVIVOR (bracket > hyphen-prefixed > bare); if every
+// other twin is a strict content-subset of the survivor, COLLAPSE (survivor
+// renames to target, subset twins are dropped). If any twin has a unique or
+// byte-differing file, REFUSE with an actionable error — never clobber data.
+describe('roadmap upgrade — duplicate dir collisions (finding #2)', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  // Write a phase dir with explicit { filename: content } files (bypasses the
+  // single-placeholder mkPhaseDir helper so we can craft subset/superset pairs).
+  function mkPhaseDirWithFiles(dirName, files) {
+    const dir = path.join(tmpDir, '.planning', 'phases', dirName);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const [name, content] of Object.entries(files)) {
+      fs.writeFileSync(path.join(dir, name), content);
+    }
+    return dir;
+  }
+  const phasePath = (name) => path.join(tmpDir, '.planning', 'phases', name);
+
+  test('collapse: bare subset twin dropped, prefixed superset survives to canonical target', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v1.0\n\n### Phase 1: Foo\n');
+    writeConfig(tmpDir, { project_code: 'DD' });
+    // bare twin = strict subset; prefixed twin = canonical + superset (extra file)
+    mkPhaseDirWithFiles('01-foo', { 'shared.md': 'X' });
+    mkPhaseDirWithFiles('DD-01-foo', { 'shared.md': 'X', 'extra.md': 'Y' });
+    gitCommit(tmpDir, 'fixture: half-migrated dup pair (subset)');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.success, true);
+    assert.ok((json.dirsCollapsed || 0) >= 1, `expected >=1 collapse, got ${json.dirsCollapsed}`);
+
+    // Survivor (DD-01-foo, superset) lands at the canonical target WITH all its files.
+    assert.ok(fs.existsSync(phasePath('DD.01-01-foo')), 'survivor renamed to DD.01-01-foo');
+    assert.ok(fs.existsSync(path.join(phasePath('DD.01-01-foo'), 'shared.md')), 'shared.md preserved');
+    assert.ok(fs.existsSync(path.join(phasePath('DD.01-01-foo'), 'extra.md')), 'superset extra.md preserved');
+    // Both source dirs are gone (no leftover bare twin).
+    assert.ok(!fs.existsSync(phasePath('01-foo')), 'bare subset twin removed');
+    assert.ok(!fs.existsSync(phasePath('DD-01-foo')), 'prefixed source consumed by rename');
+  });
+
+  test('refuse: non-survivor twin has a UNIQUE file → error, filesystem untouched', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v1.0\n\n### Phase 1: Foo\n');
+    writeConfig(tmpDir, { project_code: 'DD' });
+    mkPhaseDirWithFiles('01-foo', { 'shared.md': 'X', 'only-in-bare.md': 'Z' }); // unique file
+    mkPhaseDirWithFiles('DD-01-foo', { 'shared.md': 'X', 'extra.md': 'Y' });
+    gitCommit(tmpDir, 'fixture: divergent dup pair (unique file in non-survivor)');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    const json = parseJson(result);
+    assert.equal(json.success, false, 'divergent collision must refuse');
+    const msg = (json.error || '') + JSON.stringify(json.collisions || []);
+    assert.match(msg, /only-in-bare\.md/, 'error must name the divergent file');
+
+    // Nothing applied: both sources still present, no canonical target created.
+    assert.ok(fs.existsSync(phasePath('01-foo')), '01-foo untouched');
+    assert.ok(fs.existsSync(phasePath('DD-01-foo')), 'DD-01-foo untouched');
+    assert.ok(!fs.existsSync(phasePath('DD.01-01-foo')), 'no partial migration target');
+  });
+
+  test('refuse: same filename with DIFFERENT bytes → error, filesystem untouched', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v1.0\n\n### Phase 1: Foo\n');
+    writeConfig(tmpDir, { project_code: 'DD' });
+    mkPhaseDirWithFiles('01-foo', { 'shared.md': 'BARE-VERSION' });
+    mkPhaseDirWithFiles('DD-01-foo', { 'shared.md': 'PREFIXED-VERSION', 'extra.md': 'Y' });
+    gitCommit(tmpDir, 'fixture: dup pair with byte-divergent shared file');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    const json = parseJson(result);
+    assert.equal(json.success, false, 'byte-divergent shared file must refuse');
+    const msg = (json.error || '') + JSON.stringify(json.collisions || []);
+    assert.match(msg, /shared\.md/, 'error must name the conflicting file');
+    assert.ok(fs.existsSync(phasePath('01-foo')) && fs.existsSync(phasePath('DD-01-foo')), 'sources untouched');
+    assert.ok(!fs.existsSync(phasePath('DD.01-01-foo')), 'no partial migration target');
+  });
+
+  test('rollback: a fault after the twin is staged restores the dropped subset twin', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v1.0\n\n### Phase 1: Foo\n');
+    writeConfig(tmpDir, { project_code: 'DD' });
+    mkPhaseDirWithFiles('01-foo', { 'shared.md': 'X' });                       // subset twin (staged out)
+    mkPhaseDirWithFiles('DD-01-foo', { 'shared.md': 'X', 'extra.md': 'Y' });   // survivor
+    // Inject fault: a FILE squatting at the survivor's rename target makes the
+    // dir rename throw AFTER the twin has been staged aside — exercising the
+    // stagedRemovals restoration path in rollbackContent.
+    fs.writeFileSync(phasePath('DD.01-01-foo'), 'squatter');
+    gitCommit(tmpDir, 'fixture: rollback bait at survivor target');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    const json = parseJson(result);
+    assert.equal(json.success, false, 'rename collision must fail the apply');
+
+    // The staged subset twin is restored to its original location.
+    assert.ok(fs.existsSync(phasePath('01-foo')), 'staged twin 01-foo restored after rollback');
+    assert.ok(fs.existsSync(path.join(phasePath('01-foo'), 'shared.md')), 'twin contents intact');
+    assert.ok(fs.existsSync(phasePath('DD-01-foo')), 'survivor source restored after rollback');
+  });
+});

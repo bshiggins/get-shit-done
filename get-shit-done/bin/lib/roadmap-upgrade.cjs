@@ -1000,6 +1000,120 @@ function listPhaseDirs(cwd) {
     .map(e => e.name);
 }
 
+// ─── Finding #2: duplicate half-migrated dir collisions ─────────────────────
+// A prior partial migration can leave both a bare `NN-slug` dir and a prefixed
+// `XX-NN-slug` twin; both schedule a rename to the same canonical target. Pick
+// the most-canonical survivor; collapse strict content-subset twins; refuse on
+// any divergence rather than clobber data.
+
+// Canonicality rank for survivor selection: bracket dot-form > hyphen-prefixed > bare.
+function _canonicalityScore(dirName) {
+  if (/^[A-Z]{1,6}\.\d/.test(dirName)) return 3; // already-bracket (e.g. DD.01-…)
+  if (/^[A-Z]{1,6}-\d/.test(dirName)) return 2;  // D-20 hyphen-prefixed (DD-01-…)
+  return 1;                                       // bare (01-…)
+}
+
+// Relative paths of every file under dirAbs (recursive). Missing dir → [].
+function _listFilesRecursive(dirAbs) {
+  const out = [];
+  const walk = (rel) => {
+    const abs = rel ? path.join(dirAbs, rel) : dirAbs;
+    let entries;
+    try { entries = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const childRel = rel ? path.join(rel, e.name) : e.name;
+      if (e.isDirectory()) walk(childRel);
+      else out.push(childRel);
+    }
+  };
+  walk('');
+  return out;
+}
+
+// Is subDir a strict content-subset of superDir? Every file in subDir must
+// exist in superDir with byte-identical content. Returns the list of files that
+// break the subset relation (empty list ⇒ clean subset).
+function _subsetConflicts(subDirAbs, superDirAbs) {
+  const conflicts = [];
+  for (const rel of _listFilesRecursive(subDirAbs)) {
+    const a = path.join(subDirAbs, rel);
+    const b = path.join(superDirAbs, rel);
+    let bufA;
+    let bufB;
+    try { bufA = fs.readFileSync(a); } catch { continue; }
+    try { bufB = fs.readFileSync(b); } catch { conflicts.push(rel); continue; } // unique to subDir
+    if (!bufA.equals(bufB)) conflicts.push(rel); // same name, divergent bytes
+  }
+  return conflicts;
+}
+
+// Group rename targets; for each N>1 collision pick a survivor and either
+// collapse subset twins or record a divergence conflict. Returns filtered
+// arrays plus { collapsedDirs, conflicts }. Pure-ish (reads file contents).
+//
+// INVARIANT — callers MUST refuse the migration when `conflicts` is non-empty.
+// Only clean (subset) collisions are filtered out of the returned `dirsToRename`;
+// divergent groups are left intact, so the returned plan can still contain
+// duplicate-target entries that would collide on apply. cmdRoadmapUpgrade enforces
+// this by returning an error before applyMigration whenever conflicts exist.
+function resolveDirCollisions({ dirsToRename, internalFileRenames, crossRefRewrites, phasesDir }) {
+  const byTarget = new Map();
+  for (const r of dirsToRename) {
+    if (!byTarget.has(r.to)) byTarget.set(r.to, []);
+    byTarget.get(r.to).push(r.from);
+  }
+
+  const droppedDirs = new Set(); // source dir names removed from the plan
+  const collapsedDirs = [];
+  const conflicts = [];
+
+  for (const [target, froms] of byTarget) {
+    if (froms.length < 2) continue; // no collision
+
+    // Survivor = most canonical; tie-break by file count (more complete), then name.
+    const survivor = [...froms].sort((a, b) => {
+      const s = _canonicalityScore(b) - _canonicalityScore(a);
+      if (s !== 0) return s;
+      const fc = _listFilesRecursive(path.join(phasesDir, b)).length
+               - _listFilesRecursive(path.join(phasesDir, a)).length;
+      if (fc !== 0) return fc;
+      return a.localeCompare(b);
+    })[0];
+
+    const survivorAbs = path.join(phasesDir, survivor);
+    const losers = froms.filter(f => f !== survivor);
+    const divergent = [];
+    for (const loser of losers) {
+      const bad = _subsetConflicts(path.join(phasesDir, loser), survivorAbs);
+      if (bad.length > 0) divergent.push({ dir: loser, files: bad });
+    }
+
+    if (divergent.length > 0) {
+      conflicts.push({ target, survivor, divergent });
+      continue; // leave the plan as-is; cmdRoadmapUpgrade refuses before applying
+    }
+
+    // Clean collapse: drop every subset loser, keep only the survivor's rename.
+    for (const loser of losers) {
+      droppedDirs.add(loser);
+      collapsedDirs.push({ drop: loser, into: survivor, target });
+    }
+  }
+
+  if (droppedDirs.size === 0) {
+    return { dirsToRename, internalFileRenames, crossRefRewrites, collapsedDirs, conflicts };
+  }
+
+  // Strip dropped twins from every per-dir plan array.
+  return {
+    dirsToRename: dirsToRename.filter(r => !droppedDirs.has(r.from)),
+    internalFileRenames: (internalFileRenames || []).filter(f => !droppedDirs.has(f.phaseDir)),
+    crossRefRewrites: (crossRefRewrites || []).filter(r => !droppedDirs.has(r.oldRef)),
+    collapsedDirs,
+    conflicts,
+  };
+}
+
 function computeMigrationPlan(cwd) {
   const roadmap = readRoadmap(cwd);
   const dirs = listPhaseDirs(cwd);
@@ -1140,11 +1254,21 @@ function computeMigrationPlan(cwd) {
   const orphanRenames = computeOrphanSummaryRenames(cwd);
   for (const r of orphanRenames) internalFileRenames.push(r);
 
-  return {
+  // Finding #2: resolve duplicate half-migrated dir collisions (two source dirs
+  // → one canonical target). Collapses subset twins out of the plan; records
+  // divergence conflicts for cmdRoadmapUpgrade to refuse on.
+  const collisions = resolveDirCollisions({
     dirsToRename,
-    roadmapEdits,
-    crossRefRewrites,
     internalFileRenames,
+    crossRefRewrites,
+    phasesDir: path.join(cwd, '.planning', 'phases'),
+  });
+
+  return {
+    dirsToRename: collisions.dirsToRename,
+    roadmapEdits,
+    crossRefRewrites: collisions.crossRefRewrites,
+    internalFileRenames: collisions.internalFileRenames,
     crossRefBulkRewrites,
     // Block 1 additions (D-23, Plan 12):
     frontmatterEdits,
@@ -1154,6 +1278,9 @@ function computeMigrationPlan(cwd) {
     inferredProjectCode: resolvedCode.source === 'config' || !resolvedCode.code
       ? null
       : { code: resolvedCode.code, source: resolvedCode.source },
+    // Finding #2: collapsed subset twins + unresolved divergence conflicts.
+    collapsedDirs: collisions.collapsedDirs,
+    collisionConflicts: collisions.conflicts,
   };
 }
 
@@ -1270,6 +1397,10 @@ function applyMigration(cwd, plan) {
   const contentBackup = new Map(); // absPath → original utf8 string
   const completedFileRenames = []; // { src, dst } in order completed
   const completedDirRenames = [];  // { src, dst } in order completed
+  // Finding #2: subset twins are moved aside (not deleted) during the apply so a
+  // mid-transaction fault can restore them; deleted only after success.
+  const stagedRemovals = []; // { original, staged } absolute paths
+  let stagingRoot = null;
 
   function backupFile(absPath) {
     if (contentBackup.has(absPath)) return;
@@ -1286,6 +1417,10 @@ function applyMigration(cwd, plan) {
     for (let i = completedFileRenames.length - 1; i >= 0; i--) {
       const { src, dst } = completedFileRenames[i];
       try { fs.renameSync(dst, src); } catch { /* best-effort */ }
+    }
+    // Restore staged subset twins (Finding #2) to their original location.
+    for (const { original, staged } of stagedRemovals) {
+      try { fs.renameSync(staged, original); } catch { /* best-effort */ }
     }
     // Restore original content of every modified file
     for (const [absPath, original] of contentBackup.entries()) {
@@ -1325,6 +1460,20 @@ function applyMigration(cwd, plan) {
   // 6. git add -A (no-op when .planning/ is gitignored, that's fine)
 
   try {
+    // Finding #2: move collapsed subset twins aside before any rename (reversible
+    // via stagedRemovals). They're verified subsets of the survivor, so no data is
+    // lost; staging keeps the apply atomic if a later step throws.
+    if (plan.collapsedDirs && plan.collapsedDirs.length > 0) {
+      stagingRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-collapse-'));
+      for (const c of plan.collapsedDirs) {
+        const original = path.join(phasesDir, c.drop);
+        if (!fs.existsSync(original)) continue;
+        const staged = path.join(stagingRoot, c.drop);
+        fs.renameSync(original, staged);
+        stagedRemovals.push({ original, staged });
+      }
+    }
+
     if (plan.crossRefBulkRewrites && plan.crossRefBulkRewrites.length > 0) {
       for (const r of plan.crossRefBulkRewrites) {
         const abs = path.join(cwd, '.planning', r.file);
@@ -1370,8 +1519,17 @@ function applyMigration(cwd, plan) {
     } catch {
       // git add -A may fail or be a no-op when .planning/ is gitignored; that is fine
     }
+
+    // Finding #2: apply succeeded — the staged subset twins are now provably
+    // redundant (their content lives in the renamed survivor), so delete them.
+    if (stagingRoot) {
+      try { fs.rmSync(stagingRoot, { recursive: true, force: true }); } catch { /* best-effort */ }
+    }
   } catch (err) {
     rollbackContent();
+    if (stagingRoot) {
+      try { fs.rmSync(stagingRoot, { recursive: true, force: true }); } catch { /* best-effort */ }
+    }
     throw err;
   }
 }
@@ -1393,6 +1551,22 @@ function cmdRoadmapUpgrade(cwd, args, raw) {
   }
 
   const plan = computeMigrationPlan(cwd);
+
+  // Finding #2: refuse (dry-run AND apply) when half-migrated dup dirs diverge —
+  // two source dirs collapse to one target but the non-survivor carries unique
+  // or byte-differing files. Auto-collapsing would clobber data, so stop with an
+  // actionable message instead.
+  if (plan.collisionConflicts && plan.collisionConflicts.length > 0) {
+    const detail = plan.collisionConflicts
+      .map(c => `${c.target} ← ${c.divergent.map(d => `${d.dir} (diverging: ${d.files.join(', ')})`).join('; ')}`)
+      .join(' | ');
+    return output({
+      success: false,
+      error: `duplicate phase dirs collide on a single target with divergent content — resolve by hand before migrating: ${detail}`,
+      collisions: plan.collisionConflicts,
+    }, raw);
+  }
+
   const planIsEmpty =
     plan.dirsToRename.length === 0 &&
     plan.roadmapEdits.length === 0 &&
@@ -1438,6 +1612,7 @@ function cmdRoadmapUpgrade(cwd, args, raw) {
       success: true,
       convention: 'bracket',
       dirsRenamed: plan.dirsToRename.length,
+      dirsCollapsed: (plan.collapsedDirs || []).length,
       internalFilesRenamed: (plan.internalFileRenames || []).length,
       roadmapEdits: plan.roadmapEdits.length,
       crossRefRewrites: plan.crossRefRewrites.length,
@@ -1556,4 +1731,6 @@ module.exports = {
   deriveCodeFromDirPrefix,
   deriveCodeFromRepoName,
   deriveCodeFromGitRemote,
+  // Finding #2: duplicate half-migrated dir collision resolution
+  resolveDirCollisions,
 };
