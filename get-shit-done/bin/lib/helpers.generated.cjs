@@ -87,7 +87,7 @@ function getPhaseDirFromPhaseId(phaseId, phaseName = null, projectCode = '') {
     // The internal canonical deliberately stays all-dot so that ROADMAP-regex
     // callers (D-21/Plan 13 phaseMarkdownRegexSource) are unaffected.
     //
-    // BACKWARDS COMPAT: accept both legacy all-dot ('2.4.3') and new
+    // BACKWARDS COMPAT: accept both legacy all-dot ('2.4.3') and D-20
     // one-hyphen ('2-4.3') input — normalizePhaseName strips the project_code
     // prefix but passes digits through; we pre-normalize the hyphen separator
     // to a dot so normalizePhaseName sees a consistent form.
@@ -100,20 +100,26 @@ function getPhaseDirFromPhaseId(phaseId, phaseName = null, projectCode = '') {
     // Leave segments that are already 2+ digits alone (no widening past 2).
     // e.g. `02.4.3` → `02.04.03`
     const allDotPadded = topPadded.replace(/\.(\d+)/g, (_m, digits) => `.${digits.padStart(2, '0')}`);
-    // Step 3: D-20 flip — replace ONLY the first dot (milestone↔sub-index
-    // boundary) with a hyphen. Deeper dots stay as-is.
-    //   `02.04.03` → `02-04.03`  (one hyphen, one remaining dot)
-    //   `02.01`    → `02-01`     (one hyphen, no remaining dots)
-    // This is the authoritative application of D-20: only getPhaseDirFromPhaseId
-    // flips the separator; normalizePhaseName stays dot-only (per D-21).
-    const paddedNum = allDotPadded.replace('.', '-');
+    // Step 3 (bracket model, GSD-02.02): NO flip. The allDotPadded IS the phase
+    // token in the on-disk dir name. The milestone (leading int of allDotPadded)
+    // is copied into the project prefix when projectCode is set.
+    //
+    // Assembly:
+    //   - phaseName=null → return bare allDotPadded (e.g. '02.01')
+    //   - projectCode empty → '{allDotPadded}-{slug}' (e.g. '02.01-foo-bar')
+    //   - projectCode set → derive milestone from allDotPadded's leading int;
+    //     emit '{projectCode}.{milestonePadded}-{allDotPadded}-{slug}'
+    //     e.g. 'CK.02-02.01-foo-bar'
     if (!phaseName)
-        return paddedNum;
+        return allDotPadded;
     const slug = generatePhaseSlug(phaseName);
     if (!slug)
         return null;
-    const prefix = projectCode ? `${projectCode}-` : '';
-    return `${prefix}${paddedNum}-${slug}`;
+    if (!projectCode)
+        return `${allDotPadded}-${slug}`;
+    const milestoneMatch = allDotPadded.match(/^(\d+)/);
+    const milestone = milestoneMatch ? milestoneMatch[1].padStart(2, '0') : '00';
+    return `${projectCode}.${milestone}-${allDotPadded}-${slug}`;
 }
 
 function extractPhaseToken(dirName) {
@@ -146,13 +152,13 @@ function extractPhaseToken(dirName) {
     return dirName;
 }
 
-function getPhaseDisplayLabel(phaseId, projectCode = '') {
+function getPhaseDisplayLabel(phaseId, projectCodeWithMilestone = '') {
     // Delegate to getPhaseDirFromPhaseId(phaseId, null, '') which returns
-    // the D-20 padded one-hyphen-then-dots canonical id when phaseName is null.
+    // the bracket-model all-dot canonical phase token (e.g. '02.01', '02.04.03').
     // The return type is string|null but with phaseName=null the slug branch is
     // never entered, so the result is always a string. We cast for TypeScript.
     const canonicalId = getPhaseDirFromPhaseId(phaseId, null, '');
-    return projectCode ? `[${projectCode}] ${canonicalId}` : canonicalId;
+    return projectCodeWithMilestone ? `[${projectCodeWithMilestone}] ${canonicalId}` : canonicalId;
 }
 
 module.exports = { SENTINEL_RANGES, isSentinelPhaseId, getMilestoneFromPhaseId, getPhaseDirFromPhaseId, extractPhaseToken, getPhaseDisplayLabel };

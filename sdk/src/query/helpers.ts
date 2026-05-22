@@ -322,23 +322,26 @@ export function getMilestoneFromPhaseId(
  * Mirrors `computeExpectedPhaseDirName` in `init.ts:127` but is public for
  * downstream consumers (statusline, migration tool, handoff disclosure).
  *
- * **D-20 (Plan 11, 2026-05-20): One-hyphen-then-dots canonical form.**
- * Only the FIRST separator (milestone↔phase boundary) is a hyphen; every
- * deeper level keeps a dot. This is NOT a blanket s/\./-/; only the dot
- * immediately after the milestone integer flips.
+ * **GSD-02.02 (Bracket model, 2026-05-21): Option-B on-disk form.**
+ * The D-20 one-hyphen flip is REVERTED. The milestone integer is lifted OUT
+ * of the phase token and placed into the project prefix. The phase token
+ * itself stays ALL-DOT (e.g. `02.01`, `02.04.03`) — no internal hyphen.
  *
- *   - `('2-1', 'foo bar', 'GSD')` → `'GSD-02-01-foo-bar'`
- *   - `('2.1', 'foo bar', '')` → `'02-01-foo-bar'` (legacy dot input tolerated)
- *   - `('2.4.3', null)` → `'02-04.03'` (first sep hyphen, deeper sep dot — NOT `02-04-03`)
- *   - `('2.4.3.7', null)` → `'02-04.03.07'` (still only one hyphen in token)
- *   - `('2.01', null)` → `'02-01'` (padded phase ID alone — Assumption A2)
+ * On-disk form: `{projectCode}.{milestone}-{allDotPhaseToken}-{slug}`
+ *   - `('2.1', 'foo bar', 'CK')` → `'CK.02-02.01-foo-bar'`
+ *   - `('2.1', 'foo bar', '')` → `'02.01-foo-bar'` (no project code, no milestone prefix)
+ *   - `('2.1', null, '')` → `'02.01'` (bare all-dot token, Assumption A2)
+ *   - `('2.4.3', null, '')` → `'02.04.03'` (all dots preserved, NO hyphen flip)
+ *   - `('2.4.3.7', null, '')` → `'02.04.03.07'` (deeper levels all-dot)
  *   - Slug computation failure returns `null` (e.g. all non-alphanumeric
  *     phaseName collapsing to empty).
  *
- * **Internal canonical form:** `normalizePhaseName` continues to emit all-dot
- * (e.g. `02.04.03`) — callers that need ROADMAP-form output (D-21/Plan 13)
- * depend on this. The one-hyphen flip happens HERE, at the output layer, so
- * getPhaseDirFromPhaseId is the single authoritative transformation point.
+ * **Internal canonical form:** `normalizePhaseName` emits all-dot (e.g.
+ * `02.04.03`). The milestone is extracted from the LEADING integer of that
+ * all-dot token and placed in the prefix — the phase token itself is the
+ * FULL all-dot form (milestone stays as part of it, not stripped). This is
+ * the EMIT side of the translation layer (2 sites: migrator EMIT + display
+ * RENDER per CONTEXT decision).
  *
  * **Security (STRIDE Tampering — Path Traversal):** This helper returns a
  * string; it does NOT construct filesystem paths. Callers that join the
@@ -348,9 +351,8 @@ export function getMilestoneFromPhaseId(
  * @param phaseId - Phase ID string in any accepted form (`'2-01'`, `'2.01'`, `'2.1'`, `'GSD-2.01'`)
  * @param phaseName - Optional human-readable phase name (kebab-cased internally)
  * @param projectCode - Optional project code prefix (e.g. `'GSD'`, `'CK'`)
- * @returns Canonical dir name (one-hyphen-then-dots form), padded phase ID alone
- *          (if `phaseName` is null), or `null` if slug cannot be derived from
- *          a non-null `phaseName`
+ * @returns Canonical bracket-form dir name, bare all-dot phase token (if `phaseName` is null),
+ *          or `null` if slug cannot be derived from a non-null `phaseName`
  */
 export function getPhaseDirFromPhaseId(
   phaseId: string,
@@ -362,7 +364,7 @@ export function getPhaseDirFromPhaseId(
   // The internal canonical deliberately stays all-dot so that ROADMAP-regex
   // callers (D-21/Plan 13 phaseMarkdownRegexSource) are unaffected.
   //
-  // BACKWARDS COMPAT: accept both legacy all-dot ('2.4.3') and new
+  // BACKWARDS COMPAT: accept both legacy all-dot ('2.4.3') and D-20
   // one-hyphen ('2-4.3') input — normalizePhaseName strips the project_code
   // prefix but passes digits through; we pre-normalize the hyphen separator
   // to a dot so normalizePhaseName sees a consistent form.
@@ -380,19 +382,23 @@ export function getPhaseDirFromPhaseId(
     (_m, digits: string) => `.${digits.padStart(2, '0')}`,
   );
 
-  // Step 3: D-20 flip — replace ONLY the first dot (milestone↔sub-index
-  // boundary) with a hyphen. Deeper dots stay as-is.
-  //   `02.04.03` → `02-04.03`  (one hyphen, one remaining dot)
-  //   `02.01`    → `02-01`     (one hyphen, no remaining dots)
-  // This is the authoritative application of D-20: only getPhaseDirFromPhaseId
-  // flips the separator; normalizePhaseName stays dot-only (per D-21).
-  const paddedNum = allDotPadded.replace('.', '-');
-
-  if (!phaseName) return paddedNum;
+  // Step 3 (bracket model, GSD-02.02): NO flip. The allDotPadded IS the phase
+  // token in the on-disk dir name. The milestone (leading int of allDotPadded)
+  // is copied into the project prefix when projectCode is set.
+  //
+  // Assembly:
+  //   - phaseName=null → return bare allDotPadded (e.g. '02.01')
+  //   - projectCode empty → '{allDotPadded}-{slug}' (e.g. '02.01-foo-bar')
+  //   - projectCode set → derive milestone from allDotPadded's leading int;
+  //     emit '{projectCode}.{milestonePadded}-{allDotPadded}-{slug}'
+  //     e.g. 'CK.02-02.01-foo-bar'
+  if (!phaseName) return allDotPadded;
   const slug = generatePhaseSlug(phaseName);
   if (!slug) return null;
-  const prefix = projectCode ? `${projectCode}-` : '';
-  return `${prefix}${paddedNum}-${slug}`;
+  if (!projectCode) return `${allDotPadded}-${slug}`;
+  const milestoneMatch = allDotPadded.match(/^(\d+)/);
+  const milestone = milestoneMatch ? milestoneMatch[1]!.padStart(2, '0') : '00';
+  return `${projectCode}.${milestone}-${allDotPadded}-${slug}`;
 }
 
 // ─── getPhaseDisplayLabel ───────────────────────────────────────────────────
@@ -400,38 +406,48 @@ export function getPhaseDirFromPhaseId(
 /**
  * Render the human-facing phase label for banners and agent descriptions.
  *
- * **D-25 (Plan 15, 2026-05-20):** GSD human-facing output renders
- * `[{PROJECT_CODE}] {phase-id}` instead of the bare `PHASE {N}` / `Phase {N}`.
+ * **GSD-02.02 (Bracket model, 2026-05-21):** Signature change — second
+ * parameter renamed to `projectCodeWithMilestone` (option c, LOCKED).
+ * The caller passes the already-joined `project.milestone` string (e.g.
+ * `'CK.02'`, `'GSD.02'`). The function emits `[CK.02] 02.01` — the
+ * milestone IS inside the bracket.
  *
- * Reuses Plan 11's D-20 canonical-id logic via `getPhaseDirFromPhaseId`
- * (phaseName=null returns the padded one-hyphen-then-dots id form directly,
- * without slug or project_code prefix). Does NOT duplicate the 3-step
- * normalize→pad→flip logic — it delegates entirely.
+ * The bracket-model phase token (`02.01`) does NOT contain the milestone,
+ * so it cannot be derived internally — the caller MUST provide the full
+ * `project.milestone` prefix. Callers that previously passed a bare
+ * `projectCode` (e.g. `'GSD'`) must now pass `projectCode + '.' + milestone`
+ * (e.g. `'GSD.02'`). Known affected callers:
+ *   - `hooks/gsd-statusline.js` (Plan 03 retarget — already computes the
+ *     `[GSD.02]` milestone bracket at lines 272-302, use that value here)
+ *   - Any banner-render site passing `s.projectCode` — update to
+ *     `s.projectCode + '.' + milestoneInt` where milestoneInt is the
+ *     2-digit padded integer from the milestone string.
  *
- * **Output form:** `[${projectCode}] ${canonicalId}` when projectCode is a
- * non-empty string; `${canonicalId}` when projectCode is omitted or empty.
+ * **Output form:** `[${projectCodeWithMilestone}] ${canonicalId}` when
+ * projectCodeWithMilestone is a non-empty string; `${canonicalId}` otherwise.
  *
  * **No literal "Phase" word** in the output.
  *
  * @example
  * ```typescript
- * getPhaseDisplayLabel('2-1', 'GSD')   // '[GSD] 02-01'
- * getPhaseDisplayLabel('2.4.3', 'CK')  // '[CK] 02-04.03'
- * getPhaseDisplayLabel('2-01', '')     // '02-01'
- * getPhaseDisplayLabel('2-01')         // '02-01'
+ * getPhaseDisplayLabel('2.1', 'CK.02')   // '[CK.02] 02.01'
+ * getPhaseDisplayLabel('2.4.3', 'CK.02') // '[CK.02] 02.04.03'
+ * getPhaseDisplayLabel('2.1', '')        // '02.01'
+ * getPhaseDisplayLabel('2.1')            // '02.01'
  * ```
  *
  * @param phaseId - Phase ID in any accepted form ('2-01', '2.01', '2.1', 'GSD-2.01')
- * @param projectCode - Optional project code prefix (e.g. 'GSD', 'CK'). Empty or omitted → no bracket prefix.
+ * @param projectCodeWithMilestone - Already-joined 'project.milestone' string
+ *   (e.g. 'GSD.02', 'CK.02'). Empty or omitted → no bracket prefix.
  * @returns Display label string — never contains the literal word "Phase"
  */
-export function getPhaseDisplayLabel(phaseId: string, projectCode: string = ''): string {
+export function getPhaseDisplayLabel(phaseId: string, projectCodeWithMilestone: string = ''): string {
   // Delegate to getPhaseDirFromPhaseId(phaseId, null, '') which returns
-  // the D-20 padded one-hyphen-then-dots canonical id when phaseName is null.
+  // the bracket-model all-dot canonical phase token (e.g. '02.01', '02.04.03').
   // The return type is string|null but with phaseName=null the slug branch is
   // never entered, so the result is always a string. We cast for TypeScript.
   const canonicalId = getPhaseDirFromPhaseId(phaseId, null, '') as string;
-  return projectCode ? `[${projectCode}] ${canonicalId}` : canonicalId;
+  return projectCodeWithMilestone ? `[${projectCodeWithMilestone}] ${canonicalId}` : canonicalId;
 }
 
 // ─── comparePhaseNum ────────────────────────────────────────────────────────
