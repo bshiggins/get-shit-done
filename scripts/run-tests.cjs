@@ -4,6 +4,12 @@
 // Propagates NODE_V8_COVERAGE so c8 collects coverage from the child process.
 'use strict';
 
+// Hermeticity: neutralize the install-level default convention so neither a
+// developer's shell export NOR a ~/.gsd/defaults.json file can make the drift
+// gate fire on un-opted-in old-form fixtures. Setting it to '' (not deleting)
+// short-circuits the file fallback too (in-process + child test runs alike).
+process.env.GSD_DEFAULT_PHASE_ID_CONVENTION = '';
+
 const { readdirSync } = require('fs');
 const { join } = require('path');
 const { execFileSync } = require('child_process');

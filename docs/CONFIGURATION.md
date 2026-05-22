@@ -1091,7 +1091,7 @@ This resolves `gsd-planner` → `gpt-5.4` (xhigh), `gsd-executor` → `gpt-5.3-c
 | `WSL_DISTRO_NAME` | Detected by installer for WSL path handling |
 | `GSD_SKIP_SCHEMA_CHECK` | Skip schema drift detection during execute-phase (v1.31) |
 | `GSD_PROJECT` | Override project root for multi-project workspace support (v1.32) |
-| `GSD_DEFAULT_PHASE_ID_CONVENTION` | Install-level default phase-ID convention used by the drift gate when a repo's `.planning/config.json` does not set `phase_id_convention`. Set to `bracket` so the gate auto-prompts migration (`roadmap upgrade --convention bracket`) the first time gsd is invoked in any old-form repo, without per-repo opt-in. A repo's own `phase_id_convention` always wins; unset (the default) preserves opt-in behavior. |
+| `GSD_DEFAULT_PHASE_ID_CONVENTION` | Install-level default phase-ID convention used by the drift gate when a repo's `.planning/config.json` does not set `phase_id_convention`. Set to `bracket` so the gate auto-prompts migration (`roadmap upgrade --convention bracket`) the first time gsd is invoked in any old-form repo, without per-repo opt-in. A repo's own `phase_id_convention` always wins; an empty/unset value preserves opt-in behavior. **File alternative (no shell mutation):** create `~/.gsd/defaults.json` with `{ "phase_id_convention": "bracket" }` — read when this env var is not present. Precedence: repo config → this env var (if present) → `~/.gsd/defaults.json` → none. |
 
 ---
 

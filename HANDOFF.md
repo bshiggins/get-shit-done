@@ -2,7 +2,7 @@
 
 ## ✅ STATUS (2026-05-22 PM): migrator hardened across real projects; suite fully green; deploy is Brandon's (next week)
 
-Phase **GSD.02-02** (bracket-model re-foundation) is built, dogfooded against real projects, and **fully green: suite 9471/9471** (bug-3164 fixed this session). Convention work lives on `feat/milestone-prefixed-phase-ids`; this session's hardening + bug-3164 + auto-prompt enabler are consolidated onto it. The PIVOT spec below is the implemented design.
+Phase **GSD.02-02** (bracket-model re-foundation) is built, dogfooded against real projects, and **fully green: suite 9473/9473** (bug-3164 fixed this session). Convention work lives on `feat/milestone-prefixed-phase-ids`; this session's hardening + bug-3164 + auto-prompt enabler are consolidated onto it. The PIVOT spec below is the implemented design.
 
 ### This session (PM) — migrator hardening via carekit + cross-project dogfood
 
@@ -23,7 +23,7 @@ The carekit apply dogfood + uc-planner/GSD-v1.0 dry-runs surfaced and fixed **9 
 
 ### Auto-prompt deploy model (Brandon, this session)
 
-Deploy is **per-update, not per-repo**: when updated gsd is invoked in any old-form repo it should auto-prompt migrate→check→clean. Enabler shipped: `resolvePhaseIdConvention()` + `GSD_DEFAULT_PHASE_ID_CONVENTION` env var. **The install/deploy MUST export `GSD_DEFAULT_PHASE_ID_CONVENTION=bracket`** (documented in `docs/CONFIGURATION.md`) — then the D-22 drift gate fires on any un-opted-in old-form repo on first invoke. Repo config wins; unset env preserves opt-in (zero blast radius — tests/upstream unaffected).
+Deploy is **per-update, not per-repo**: when updated gsd is invoked in any old-form repo it should auto-prompt migrate→check→clean. Enabler shipped: `resolvePhaseIdConvention()` with precedence **repo config → env `GSD_DEFAULT_PHASE_ID_CONVENTION` (if present) → `~/.gsd/defaults.json` → none**. **DEPLOY STEP (required for auto-prompt):** create `~/.gsd/defaults.json` = `{ "phase_id_convention": "bracket" }` (no shell mutation; survives across shells) — OR export `GSD_DEFAULT_PHASE_ID_CONVENTION=bracket`. Then the D-22 drift gate fires on any un-opted-in old-form repo on first invoke (blocks the command, prints the `roadmap upgrade --convention bracket` + `roadmap validate` steps). Repo config always wins; absent both → opt-in preserved. Test suite is hermetic (run-tests + TEST_ENV_BASE force the env to `''`, which also skips the file) — zero blast radius. Verified end-to-end (CLI integration + file-fallback tests). Suite **9473/9473**.
 
 ### Cross-project validation (read-only dry-runs — no new bugs)
 

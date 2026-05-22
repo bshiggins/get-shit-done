@@ -37,6 +37,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { execFileSync } = require('child_process');
 
 const {
@@ -63,18 +64,33 @@ function readPhaseIdConventionFromDisk(cwd) {
 // Resolve the effective phase-ID convention for a repo, applying the
 // install-level default fallback. Precedence:
 //   1. the repo's own `.planning/config.json` `phase_id_convention` (authoritative)
-//   2. the install-level default env var `GSD_DEFAULT_PHASE_ID_CONVENTION`
-//   3. null (un-opted-in — the drift gate stays silent, preserving D-09)
+//   2. env var `GSD_DEFAULT_PHASE_ID_CONVENTION` IF PRESENT (even empty → none).
+//      Test harnesses set it to '' to force opt-in posture (and skip the file).
+//   3. install-level default file `~/.gsd/defaults.json` { "phase_id_convention" }
+//   4. null (un-opted-in — the drift gate stays silent, preserving D-09)
 //
-// The env-var fallback lets a gsd INSTALL declare "bracket is the expected
-// convention" so the drift gate auto-prompts migration the first time gsd is
-// invoked in any old-form repo — without per-repo opt-in. Test fixtures and
-// upstream users never set the var, so their behavior is unchanged (opt-in).
+// This lets a gsd INSTALL declare "bracket is the expected convention" — by
+// dropping `~/.gsd/defaults.json` (no shell mutation) or exporting the env var —
+// so the drift gate auto-prompts migration the first time gsd is invoked in any
+// old-form repo, without per-repo opt-in. Upstream/test fixtures never set either,
+// so their behavior is unchanged (opt-in).
 function resolvePhaseIdConvention(cwd) {
   const repoConvention = readPhaseIdConventionFromDisk(cwd);
   if (repoConvention != null) return repoConvention;
-  const installDefault = (process.env.GSD_DEFAULT_PHASE_ID_CONVENTION || '').trim();
-  return installDefault || null;
+  // Env var, when present, is authoritative for the install default and short-
+  // circuits the file read (empty string = explicit "none", used by test runners).
+  if (Object.prototype.hasOwnProperty.call(process.env, 'GSD_DEFAULT_PHASE_ID_CONVENTION')) {
+    return (process.env.GSD_DEFAULT_PHASE_ID_CONVENTION || '').trim() || null;
+  }
+  // File fallback: install-level default at ~/.gsd/defaults.json.
+  try {
+    const p = path.join(os.homedir(), '.gsd', 'defaults.json');
+    if (fs.existsSync(p)) {
+      const obj = JSON.parse(fs.readFileSync(p, 'utf8'));
+      return (obj.phase_id_convention || '').trim() || null;
+    }
+  } catch { /* unreadable/malformed → no install default */ }
+  return null;
 }
 
 function readProjectCodeFromDisk(cwd) {

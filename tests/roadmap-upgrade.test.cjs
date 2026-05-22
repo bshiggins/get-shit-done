@@ -1588,20 +1588,26 @@ describe('idempotence on canonical files + full artifact-type coverage (gaps #7/
 describe('install-level default convention (GSD_DEFAULT_PHASE_ID_CONVENTION)', () => {
   let tmpDir;
   const ENV_KEY = 'GSD_DEFAULT_PHASE_ID_CONVENTION';
-  let savedEnv;
-  beforeEach(() => { tmpDir = createTempGitProject(); savedEnv = process.env[ENV_KEY]; });
+  let savedEnv, savedHome;
+  beforeEach(() => {
+    tmpDir = createTempGitProject();
+    savedEnv = process.env[ENV_KEY];
+    savedHome = process.env.HOME;
+  });
   afterEach(() => {
     if (savedEnv === undefined) delete process.env[ENV_KEY]; else process.env[ENV_KEY] = savedEnv;
+    if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
     cleanup(tmpDir);
   });
 
   const { detectConventionDrift, resolvePhaseIdConvention } =
     require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
 
-  test('resolver precedence: repo config wins; else env default; else null', () => {
-    delete process.env[ENV_KEY];
+  test('resolver precedence: repo config wins; else env default; else none', () => {
+    // env='' = explicit "none" (also skips the ~/.gsd file) — deterministic.
+    process.env[ENV_KEY] = '';
     writeConfig(tmpDir, { project_code: 'GSD' }); // no phase_id_convention
-    assert.equal(resolvePhaseIdConvention(tmpDir), null, 'unset repo + no env → null (opt-in)');
+    assert.equal(resolvePhaseIdConvention(tmpDir), null, 'unset repo + env="" → null (opt-in)');
 
     process.env[ENV_KEY] = 'bracket';
     assert.equal(resolvePhaseIdConvention(tmpDir), 'bracket', 'unset repo + env → env default');
@@ -1610,14 +1616,29 @@ describe('install-level default convention (GSD_DEFAULT_PHASE_ID_CONVENTION)', (
     assert.equal(resolvePhaseIdConvention(tmpDir), 'legacy', 'repo config wins over env default');
   });
 
-  test('un-opted-in repo with old-form does NOT drift when no env default (opt-in preserved)', () => {
-    delete process.env[ENV_KEY];
+  test('install default via ~/.gsd/defaults.json file (no env) drives the resolver', () => {
+    // Isolate HOME to a temp dir so the real ~/.gsd is never touched.
+    delete process.env[ENV_KEY]; // no env → file fallback path
+    const fakeHome = fs.mkdtempSync(path.join(require('os').tmpdir(), 'gsd-home-'));
+    process.env.HOME = fakeHome;
+    writeConfig(tmpDir, { project_code: 'GSD' }); // repo unset
+    assert.equal(resolvePhaseIdConvention(tmpDir), null, 'no env + no file → null');
+
+    fs.mkdirSync(path.join(fakeHome, '.gsd'), { recursive: true });
+    fs.writeFileSync(path.join(fakeHome, '.gsd', 'defaults.json'),
+      JSON.stringify({ phase_id_convention: 'bracket' }));
+    assert.equal(resolvePhaseIdConvention(tmpDir), 'bracket', '~/.gsd/defaults.json → install default');
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  });
+
+  test('un-opted-in repo with old-form does NOT drift when no install default (opt-in preserved)', () => {
+    process.env[ENV_KEY] = ''; // explicit none (skips file) — deterministic opt-in posture
     writeRoadmap(tmpDir, '# Roadmap\n\n## v2.0\n\n### Phase 2: Foo\n');
     writeConfig(tmpDir, { project_code: 'GSD' }); // no convention
     mkPhaseDir(tmpDir, 'GSD-02-foo');
-    gitCommit(tmpDir, 'fixture: old-form, no opt-in, no env default');
+    gitCommit(tmpDir, 'fixture: old-form, no opt-in, no install default');
     assert.equal(detectConventionDrift(tmpDir).drifted, false,
-      'no env default → gate silent (D-09 opt-in preserved)');
+      'no install default → gate silent (D-09 opt-in preserved)');
   });
 
   test('install default = bracket → un-opted-in old-form repo DOES drift (auto-prompt)', () => {
@@ -1639,5 +1660,27 @@ describe('install-level default convention (GSD_DEFAULT_PHASE_ID_CONVENTION)', (
     gitCommit(tmpDir, 'fixture: already bracket, install default set');
     assert.equal(detectConventionDrift(tmpDir).drifted, false,
       'clean bracket repo → no drift even with install default set');
+  });
+
+  test('[integration] gate fires through gsd-tools CLI when env default is inherited', () => {
+    // End-to-end: a non-opted-in old-form repo + the install default env var passed
+    // to the child process → the pre-dispatch drift gate blocks a normal command.
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v2.0\n\n### Phase 2: Foo\n');
+    writeConfig(tmpDir, { project_code: 'GSD' }); // NO phase_id_convention — relies on install default
+    mkPhaseDir(tmpDir, 'GSD-02-foo');
+    gitCommit(tmpDir, 'fixture: old-form, env-default drives the gate');
+
+    // Without the env default → not blocked (opt-in posture).
+    const baseline = runGsdTools(['state', 'json'], tmpDir);
+    assert.ok(baseline.success, `no install default → command should run; got: ${baseline.error}`);
+
+    // With the install default inherited → gate blocks + prints the recovery command.
+    const gated = runGsdTools(['state', 'json'], tmpDir, { GSD_DEFAULT_PHASE_ID_CONVENTION: 'bracket' });
+    assert.equal(gated.success, false, 'install default bracket → gate must block on drifted repo');
+    const combined = (gated.output || '') + (gated.error || '');
+    assert.ok(
+      combined.includes('gsd-tools roadmap upgrade --convention bracket'),
+      `gate output must prompt the migrate command, got: ${combined}`
+    );
   });
 });

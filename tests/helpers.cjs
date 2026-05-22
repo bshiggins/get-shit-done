@@ -8,6 +8,10 @@ const path = require('path');
 
 const TOOLS_PATH = path.join(__dirname, '..', 'get-shit-done', 'bin', 'gsd-tools.cjs');
 const TEST_ENV_BASE = {
+  // Neutralize the install-level default convention so subprocess tests are
+  // hermetic even when a developer's shell exports GSD_DEFAULT_PHASE_ID_CONVENTION
+  // (otherwise the drift gate would fire on un-opted-in old-form fixtures).
+  GSD_DEFAULT_PHASE_ID_CONVENTION: '',
   GSD_SESSION_KEY: '',
   CODEX_THREAD_ID: '',
   CLAUDE_SESSION_ID: '',
