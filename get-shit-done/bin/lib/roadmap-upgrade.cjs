@@ -101,6 +101,51 @@ const ROADMAP_LEGACY_RE = /^(\d+)([A-Z])?$/;
 // Used by idempotence detection (ROADMAP already migrated → no ROADMAP edits needed).
 const ROADMAP_BRACKET_RE = /^(#{2,4})\s*\[([A-Z]{1,6})\.(\d+)\]\s*(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)$/gm;
 
+// Gap 1: Milestone section marker detection — two supported forms:
+//   A. `## vN.M` heading (e.g. `## v2.0`, `## v1.0.5`)
+//   B. Bold list-marker `**[ANYCODE] vN.M — …**` or `**[ANYCODE] vN.M`
+//      (e.g. `**[GSD] v1.0 — Project Code as Scope Marker**`)
+// Captures the version string in group 1 (e.g. '2.0', '1.0').
+const MILESTONE_SECTION_HEADING_RE = /^#{1,4}\s+(?:\[[^\]]+\]\s*)?(v\d+(?:\.\d+){1,2})(?:\s|$|[-—])/;
+const MILESTONE_SECTION_BOLD_RE = /^\s*[\*\-]\s*\*\*\s*(?:\[[^\]]+\]\s*)?(v\d+(?:\.\d+){1,2})\b/;
+// Also match bare `**[XX] vN.M — …**` (without list marker) for bold-bullet style
+const MILESTONE_SECTION_BOLD_BARE_RE = /^\s*\*\*\s*(?:\[[^\]]+\]\s*)?(v\d+(?:\.\d+){1,2})\b/;
+
+// Gap 1: Bold bullet phase entry — many real ROADMAPs list phases as bold bullets:
+//   `- [ ] **[GSD] Phase 3: Name**` or `- [ ] **Phase 3: Name**` or `* **Phase 3: Name**`
+// Captured groups: 1=phase-token, 2=name.
+// Also used for plain phase list entries without bullet styling.
+const BOLD_PHASE_ENTRY_RE = /^[\s\*\-]*(?:\[[ x~]\]\s*)?\*\*\s*(?:\[[^\]]+\]\s*)?(?:Phase\s+)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:\s*([^*\n]+)/m;
+
+// Gap 2: Canonical phase-artifact TYPE suffixes.
+// Files ending in one of these TYPE patterns are phase artifacts subject to prefix normalization.
+// Files without one of these suffixes are free-form docs — left unchanged.
+// TYPE is the last hyphen-delimited token(s) before `.md` in a phase artifact filename.
+const PHASE_ARTIFACT_TYPES = new Set([
+  'PLAN', 'SUMMARY', 'CONTEXT', 'RESEARCH', 'PATTERNS', 'VALIDATION',
+  'DISCUSSION-LOG', 'DISCUSSION_LOG',
+]);
+
+// TYPE detection: returns the TYPE portion from a filename, or null if not a phase artifact.
+// Accepts: `…-PLAN.md`, `…-SUMMARY.md`, `…-CONTEXT.md`, etc.
+// Does NOT accept filenames that ARE a free-form doc (all-caps only, no phase-id prefix).
+function detectArtifactType(fname) {
+  // Must end in .md
+  if (!fname.endsWith('.md')) return null;
+  const base = fname.slice(0, -3); // strip .md
+  // Extract the last hyphen-separated token and check if it's a TYPE
+  const lastDash = base.lastIndexOf('-');
+  if (lastDash < 0) return null;
+  const maybType = base.slice(lastDash + 1).toUpperCase();
+  // Handle compound types: DISCUSSION-LOG, ENHANCEMENT-ISSUE — check last two tokens too
+  const secondDash = base.lastIndexOf('-', lastDash - 1);
+  if (secondDash >= 0) {
+    const compound = base.slice(secondDash + 1).toUpperCase();
+    if (PHASE_ARTIFACT_TYPES.has(compound)) return compound;
+  }
+  return PHASE_ARTIFACT_TYPES.has(maybType) ? maybType : null;
+}
+
 // Cross-ref dir-name pattern in STATE.md / PROJECT.md
 function buildCrossRefRegex(oldDirName) {
   const escaped = oldDirName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -228,7 +273,13 @@ function buildBracketHeading(hashes, projectCode, milestonePadded, phaseToken, n
 //   - D-20 one-hyphen '2-04.03' → phase token '04.03' (milestone '02' extracted)
 //   - Already bracket form: return null (already migrated)
 //   - Sentinel: return null
-function migrateRoadmapPhaseId(phaseId) {
+//
+// Gap 1: `sectionMilestoneVersion` (optional) — the vN.M milestone version from the enclosing
+// ROADMAP section (e.g. '2.0' from `## v2.0` or `**[GSD] v2.0 — …`). When a bare-integer
+// phase ID has no dot, the section milestone drives the milestone portion of the result.
+// If sectionMilestoneVersion is absent, the bare integer is its own milestone (preserves
+// existing behavior for ROADMAPs without section markers).
+function migrateRoadmapPhaseId(phaseId, sectionMilestoneVersion) {
   if (!isValidPhaseId(phaseId)) return null;
   if (isSentinelPhaseId(phaseId)) return null;
 
@@ -252,8 +303,19 @@ function migrateRoadmapPhaseId(phaseId) {
   if (bareM) {
     const milestoneInt = bareM[1];
     const letter = bareM[2] || '';
-    const milestonePadded = milestoneInt.padStart(2, '0');
-    return { milestonePadded, phaseToken: milestonePadded + letter };
+    const phasePadded = milestoneInt.padStart(2, '0') + letter;
+
+    // Gap 1: derive milestone from enclosing section if provided
+    if (sectionMilestoneVersion) {
+      // Extract the major milestone integer from vN.M → N → padded
+      const sectionMajor = sectionMilestoneVersion.match(/^(\d+)/)?.[1];
+      if (sectionMajor) {
+        const milestonePadded = sectionMajor.padStart(2, '0');
+        return { milestonePadded, phaseToken: phasePadded };
+      }
+    }
+    // Fallback: milestone = phase integer (existing behavior)
+    return { milestonePadded: phasePadded.replace(/[A-Z]$/, ''), phaseToken: phasePadded };
   }
 
   // Case 2: all-dot form (e.g. '2.4.3', '2.1') → milestone = first part, phase token = rest
@@ -363,11 +425,109 @@ function detectPaddingDrift(dirs, projectCode) {
   return renames;
 }
 
-// Compute internal file renames for a padded dir rename
-function computeInternalFileRenames(phaseDirAbs, dirName, oldPhaseId, newPhaseId, projectCode) {
+// Gap 2: Normalize a phase-artifact filename to the canonical Option-B on-disk form:
+//   `{phase}[.{sub}](-{plan})?-{TYPE}.md`
+// Strips any leading `{PROJECT}-` and any `{milestone}[.-]` component.
+// The `canonicalPhaseToken` is the bare phase/subphase portion for the target dir
+//   (e.g. '03' for phase 3, or '04.03' for subphase 4.3, or '01' for milestone-derived phase).
+// Returns the normalized filename, or null if the file cannot/should not be renamed
+// (free-form doc, already canonical, or no TYPE suffix detected).
+//
+// Recognized stale prefix forms (all must normalize to canonicalPhaseToken-…):
+//   {PROJECT}-{M}.{P}(-{plan})?-{TYPE}.md   → {P}(-{plan})?-{TYPE}.md  (strip project + M.)
+//   {PROJECT}-{M}.{P}-{TYPE}.md             → {P}-{TYPE}.md
+//   {PROJECT}-{N}(-{plan})?-{TYPE}.md       → {N}(-{plan})?-{TYPE}.md  (bare int: N IS the phase)
+//   {M}.{P}(-{plan})?-{TYPE}.md             → {P}(-{plan})?-{TYPE}.md  (strip M.)
+//   {M}.{P}-{TYPE}.md                       → {P}-{TYPE}.md
+//   {phase}(-{plan})?-{TYPE}.md             → already canonical (null)
+//
+// Free-form docs (e.g. ENHANCEMENT-ISSUE.md, CAREKIT-DOGFOOD-FINDINGS.md) have no numeric
+// phase-id prefix; they are detected by the absence of a leading numeric token and left alone.
+function normalizePhaseArtifactFileName(fname, canonicalPhaseToken, projectCode) {
+  // Must end in .md and have a detectable TYPE
+  const artifactType = detectArtifactType(fname);
+  if (!artifactType) return null; // free-form doc or unknown type — leave unchanged
+
+  const base = fname.slice(0, -3); // strip .md
+  if (!base.toUpperCase().endsWith(artifactType)) return null;
+  // Everything before the TYPE suffix (strip '-TYPE')
+  const beforeType = base.slice(0, base.length - artifactType.length - 1);
+
+  // Step 1: strip optional leading `{PROJECT}-` prefix
+  let rest = beforeType;
+  if (projectCode && rest.toUpperCase().startsWith(projectCode.toUpperCase() + '-')) {
+    rest = rest.slice(projectCode.length + 1); // strip "PROJECT-"
+  }
+
+  // Step 2: rest = {prefix}{canonicalPhaseToken}(-{plan})?  or  {milestone}[.-]{phase}(-{plan})?
+  // Check: does rest START with canonicalPhaseToken followed by end-of-string or '-' (plan sep)?
+  //   → already in canonical form (phase+plan only, no milestone prefix)
+  // Otherwise: strip the leading milestone prefix (digits + separator).
+  //
+  // canonical check: rest == '{token}' or rest == '{token}-{plan}'
+  const canonEscaped = canonicalPhaseToken.replace(/\./g, '\\.').replace(/\+/g, '\\+');
+  const isAlreadyCanonical = new RegExp(`^${canonEscaped}(?:-\\d+)?$`).test(rest);
+  if (!isAlreadyCanonical) {
+    // Strip milestone: rest starts with {digits}[.-]{...}
+    // The milestone is ANY leading numeric segment followed by '.' or '-'.
+    // After stripping, the remainder should start with canonicalPhaseToken.
+    const milestoneStripMatch = rest.match(/^(\d+)[.-](.+)$/);
+    if (milestoneStripMatch) {
+      const afterMilestone = milestoneStripMatch[2];
+      // Verify that afterMilestone starts with canonicalPhaseToken (validates we stripped correctly)
+      if (afterMilestone === canonicalPhaseToken ||
+          afterMilestone.startsWith(canonicalPhaseToken + '-') ||
+          afterMilestone.startsWith(canonicalPhaseToken + '.')) {
+        rest = afterMilestone;
+      }
+      // If afterMilestone doesn't start with canonicalPhaseToken, the file prefix doesn't match
+      // the expected canonical token — leave it alone (might be a differently-structured file)
+    }
+    // Note: if no milestone to strip and rest != canonical, this file has an unexpected prefix —
+    // return null (leave unchanged) to avoid misidentifying files.
+    else if (rest !== canonicalPhaseToken && !rest.startsWith(canonicalPhaseToken + '-')) {
+      return null;
+    }
+  }
+
+  // Step 3: build normalized name
+  const normalizedName = `${rest}-${artifactType}.md`;
+
+  // Idempotence: if already canonical, return null
+  if (normalizedName === fname) return null;
+
+  return normalizedName;
+}
+
+// Compute internal file renames for a padded dir rename (existing phase-token-change path).
+// Also used by the generalized normalizer — both old-style (preserving project prefix) and
+// new-style (normalizing to canonical form) paths call this.
+//
+// When `normalizeToCanonical=true`, uses normalizePhaseArtifactFileName to produce
+// the uniform Option-B file form (strips project+milestone prefix).
+// When false (legacy), uses the old prefix-swap approach (backward compat for padding-drift path).
+function computeInternalFileRenames(phaseDirAbs, dirName, oldPhaseId, newPhaseId, projectCode, normalizeToCanonical) {
   const renames = [];
   let entries;
   try { entries = fs.readdirSync(phaseDirAbs); } catch { return renames; }
+
+  if (normalizeToCanonical) {
+    // Gap 2: normalize every phase-artifact file to canonical form, stripping project+milestone.
+    // canonicalPhaseToken is the bare phase portion (e.g. '04' not '02.04', no milestone).
+    const canonicalPhaseToken = newPhaseId;
+    for (const fname of entries) {
+      let stat;
+      try { stat = fs.statSync(path.join(phaseDirAbs, fname)); } catch { continue; }
+      if (!stat.isFile()) continue;
+      const newName = normalizePhaseArtifactFileName(fname, canonicalPhaseToken, projectCode);
+      if (newName && newName !== fname) {
+        renames.push({ phaseDir: dirName, from: fname, to: newName });
+      }
+    }
+    return renames;
+  }
+
+  // Legacy: swap old phase-id prefix for new phase-id prefix (padding-drift path).
   for (const fname of entries) {
     let full;
     try { full = fs.statSync(path.join(phaseDirAbs, fname)); } catch { continue; }
@@ -389,6 +549,115 @@ function computeInternalFileRenames(phaseDirAbs, dirName, oldPhaseId, newPhaseId
         break;
       }
     }
+  }
+  return renames;
+}
+
+// Gap 1: Extract milestone version number from a ROADMAP milestone section marker line.
+// Handles both forms:
+//   A. `## vN.M` heading
+//   B. `**[ANYCODE] vN.M — …**` bold bullet (with or without list marker `- ` / `* `)
+// Returns the numeric milestone string (e.g. '2.0', '1.0') or null if not a milestone marker.
+function extractMilestoneFromSectionLine(line) {
+  let m;
+  // Form A: heading with optional bracket prefix
+  m = line.match(MILESTONE_SECTION_HEADING_RE);
+  if (m) return m[1].slice(1); // strip leading 'v'
+  // Form B: bold bullet with optional list marker
+  m = line.match(MILESTONE_SECTION_BOLD_RE);
+  if (m) return m[1].slice(1);
+  // Form C: bare bold (no list marker)
+  m = line.match(MILESTONE_SECTION_BOLD_BARE_RE);
+  if (m) return m[1].slice(1);
+  return null;
+}
+
+// Gap 1: Scan a ROADMAP string line-by-line to extract:
+//   - heading-form phase entries (###/## Phase N:)
+//   - bold-bullet-form phase entries (- [ ] **Phase N: Name** or **[GSD] Phase N: Name**)
+// Tracks the current milestone section (from either ## vN.M or **[XX] vN.M — …** markers).
+// Returns: Array of { hashes, phaseId, name, milestoneSectionVersion }
+//   hashes: the leading markdown hashes (or null for bold-bullet entries — caller renders)
+//   milestoneSectionVersion: '2.0' etc, or null if no section preceded
+function scanRoadmapPhaseEntries(roadmap) {
+  const entries = [];
+  let currentMilestoneVersion = null; // e.g. '2.0' (the vN.M without the leading 'v')
+
+  const lines = roadmap.split('\n');
+  for (const line of lines) {
+    // Check for milestone section marker — update current milestone context
+    const mVersion = extractMilestoneFromSectionLine(line);
+    if (mVersion !== null) {
+      currentMilestoneVersion = mVersion;
+      continue; // milestone markers are NOT phase entries
+    }
+
+    // Check for heading-form phase entry (### Phase N: Name or ### [GSD.02] N: Name)
+    const headingMatch = line.match(/^(#{2,4})\s*(?:\[[^\]]+\]\s*)?(?:Phase\s+)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:\s*([^\n]+)$/);
+    if (headingMatch) {
+      const fullLine = line;
+      // Skip already-bracket headings (have `[project.milestone]` prefix after hashes)
+      if (/^#{2,4}\s*\[/.test(fullLine)) continue;
+      entries.push({
+        hashes: headingMatch[1],
+        phaseId: headingMatch[2],
+        name: headingMatch[3].trim(),
+        milestoneSectionVersion: currentMilestoneVersion,
+        isBoldBullet: false,
+        rawLine: line,
+      });
+      continue;
+    }
+
+    // Check for bold-bullet-form phase entry:
+    //   `- [ ] **[GSD] Phase N: Name**` or `- [ ] **Phase N: Name**` or `* **Phase N: Name**`
+    // Must not be a milestone section marker (already caught above).
+    const boldMatch = line.match(/^[\s\*\-]*(?:\[[ x~]\]\s*)?\*\*\s*(?:\[[^\]]+\]\s*)?(?:Phase\s+)?(\d+[A-Z]?(?:-\d+(?:\.\d+)*|(?:\.\d+)*))\s*:\s*([^*\n]+)/);
+    if (boldMatch) {
+      entries.push({
+        hashes: '###', // bold-bullet entries get ### heading level for ROADMAP edit
+        phaseId: boldMatch[1],
+        name: boldMatch[2].trim(),
+        milestoneSectionVersion: currentMilestoneVersion,
+        isBoldBullet: true,
+        rawLine: line,
+      });
+    }
+  }
+
+  return entries;
+}
+
+// Gap 2: Scan already-migrated (bracket-form) dirs for files with stale prefixes.
+// Returns array of { phaseDir, from, to } for all files that need normalization.
+// Only touches dirs that are already in bracket form (XYZ.MM-PP-slug) — the dirs that
+// still need renaming have their file renames handled in the ROADMAP-driven loop above.
+function computeStalePrefixFileRenames(cwd, projectCode) {
+  const phasesDir = path.join(cwd, '.planning', 'phases');
+  if (!fs.existsSync(phasesDir)) return [];
+  const renames = [];
+  let dirEntries;
+  try { dirEntries = fs.readdirSync(phasesDir, { withFileTypes: true }); } catch { return renames; }
+
+  for (const entry of dirEntries) {
+    if (!entry.isDirectory()) continue;
+    const dirName = entry.name;
+    // Only process bracket-form dirs (already migrated — XYZ.MM-PP-slug)
+    if (!/^[A-Z]{1,6}\.\d+/.test(dirName)) continue;
+    // Skip sentinel dirs
+    const parsed = parsePhaseDirName(dirName);
+    if (!parsed) continue;
+    if (isSentinelPhaseId(parsed.phaseToken || parsed.phaseId)) continue;
+
+    // The canonical phase token for files in this dir is the phaseToken (e.g. '04' or '04.03')
+    const canonicalPhaseToken = parsed.phaseToken;
+    const effectiveCode = parsed.projectCode || projectCode;
+
+    const phaseDirAbs = path.join(phasesDir, dirName);
+    const fileRenames = computeInternalFileRenames(
+      phaseDirAbs, dirName, null, canonicalPhaseToken, effectiveCode, true
+    );
+    for (const fr of fileRenames) renames.push(fr);
   }
   return renames;
 }
@@ -592,32 +861,33 @@ function computeMigrationPlan(cwd) {
   // Read project_code from config for bracket heading EMIT
   const projectCode = readProjectCodeFromDisk(cwd);
 
-  // Collect rename plan from ROADMAP headings (source of truth per D-06).
-  // The scanner now accepts all 3 input forms including bracket headings (which it skips
-  // if already migrated via the bracket detection regex below).
+  // Collect rename plan from ROADMAP entries (source of truth per D-06).
+  // Gap 1: Use line-by-line scanner that tracks milestone section context.
+  // This handles both heading-form entries (###) and bold-bullet-form entries (- [ ] **Phase N:**).
   if (roadmap) {
-    const headings = [];
-    let mm;
-    const re = new RegExp(ROADMAP_HEADING_RE.source, ROADMAP_HEADING_RE.flags);
-    while ((mm = re.exec(roadmap)) !== null) {
-      // Skip headings that are already in bracket form (have `[project.milestone]` prefix)
-      // These are detected by the `[` immediately after hashes/whitespace
-      const line = mm[0];
-      if (/^#{2,4}\s*\[/.test(line)) continue;
-      headings.push({ hashes: mm[1], phaseId: mm[2], name: mm[3].trim() });
-    }
+    const phaseEntries = scanRoadmapPhaseEntries(roadmap);
 
-    for (const h of headings) {
-      const result = migrateRoadmapPhaseId(h.phaseId);
+    for (const h of phaseEntries) {
+      // Gap 1: pass section milestone version ONLY for bold-bullet phase entries.
+      // Heading-form entries (###) use the old fallback (milestone=phase) to preserve
+      // backward compatibility with existing ROADMAP heading formats.
+      const sectionMilestone = h.isBoldBullet ? (h.milestoneSectionVersion || null) : null;
+      const result = migrateRoadmapPhaseId(h.phaseId, sectionMilestone);
       if (result === null) continue;
       const { milestonePadded, phaseToken } = result;
       const newHeading = buildBracketHeading(h.hashes, projectCode, milestonePadded, phaseToken, h.name);
+      // Build the old heading string for replacement in ROADMAP
+      // For bold-bullet entries the raw line is the replacement target
+      const oldHeading = h.isBoldBullet
+        ? h.rawLine.trim()
+        : `${h.hashes} Phase ${h.phaseId}: ${h.name}`;
       roadmapEdits.push({
-        oldHeading: `${h.hashes} Phase ${h.phaseId}: ${h.name}`,
+        oldHeading,
         newHeading,
         oldPhaseId: h.phaseId,
         newPhaseId: phaseToken,
         milestonePadded,
+        isBoldBullet: h.isBoldBullet,
       });
     }
   }
@@ -644,12 +914,21 @@ function computeMigrationPlan(cwd) {
       // Build new dir name in bracket form:
       //   GSD-02-foo → GSD.02-02-foo (project.milestone-phase-slug)
       const milestonePadded = edit.milestonePadded || String(editTopInt[1]).padStart(2, '0');
-      const phaseToken = milestonePadded; // for bare-integer phase N, phase token = padded N
+      const phaseToken = edit.newPhaseId || milestonePadded; // for bare-integer phase N, phase token = padded N
       const effectiveCode = parsed.projectCode || projectCode;
       const newDirName = buildBracketDirName(effectiveCode, milestonePadded, phaseToken, parsed.slug);
 
       if (dirName === newDirName) continue; // already migrated
       dirsToRename.push({ from: dirName, to: newDirName });
+
+      // Gap 2: normalize internal files for bare-int dirs using the canonical normalize path.
+      // Use the OLD dirName for phaseDir — apply pipeline renames files BEFORE dirs,
+      // so git mv must resolve against the pre-rename dir path.
+      const phaseDirAbs = path.join(cwd, '.planning', 'phases', dirName);
+      const fileRenames = computeInternalFileRenames(
+        phaseDirAbs, dirName, parsed.phaseId, phaseToken, effectiveCode, true
+      );
+      for (const fr of fileRenames) internalFileRenames.push(fr);
 
       // Schedule cross-ref rewrites in STATE.md / PROJECT.md.
       for (const refFile of ['STATE.md', 'PROJECT.md']) {
@@ -676,6 +955,12 @@ function computeMigrationPlan(cwd) {
   }
   const bulkRewrites = computeCrossRefBulkRewrites(cwd, paddingRenames);
   for (const r of bulkRewrites) crossRefBulkRewrites.push(r);
+
+  // Gap 2: normalize stale-prefix files in already-migrated (bracket) dirs.
+  // This catches dirs that were previously migrated but whose internal files
+  // still carry stale project/milestone prefixes.
+  const stalePrefixRenames = computeStalePrefixFileRenames(cwd, projectCode);
+  for (const r of stalePrefixRenames) internalFileRenames.push(r);
 
   // Block 1 (D-23): orphan SUMMARY slug-matching.
   const orphanRenames = computeOrphanSummaryRenames(cwd);

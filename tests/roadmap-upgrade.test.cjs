@@ -730,21 +730,26 @@ describe('roadmap upgrade --convention bracket', () => {
     //   M.P-plan-TYPE.md           → P-plan-TYPE.md    (strip milestone only)
     //   M.P-TYPE.md                → P-TYPE.md         (strip milestone only)
     //   TYPE.md (no phase prefix)  → unchanged (free-form doc)
-    writeRoadmap(tmpDir, '# Roadmap\n\n### [MIX.02] 02-04: Mixed\n');
+    writeRoadmap(tmpDir, '# Roadmap\n\n### [MIX.02] 04: Mixed\n');
     writeConfig(tmpDir, { project_code: 'MIX', phase_id_convention: 'bracket' });
 
-    const dir = path.join(tmpDir, '.planning', 'phases', 'MIX.02-02-04-mixed');
+    // Correct bracket form dir: project.milestone-phase-slug = MIX.02-04-mixed
+    const dir = path.join(tmpDir, '.planning', 'phases', 'MIX.02-04-mixed');
     fs.mkdirSync(dir, { recursive: true });
 
-    // Form A: PROJECT-M.P-plan-TYPE.md → P-plan-TYPE.md
+    // Form A: PROJECT-M.P-plan-TYPE.md → P-plan-TYPE.md  (plan 1)
     fs.writeFileSync(path.join(dir, 'MIX-02.04-01-PLAN.md'), '---\nphase: 2.4\nplan: 1\nwave: 1\n---\n# Plan A\n');
     fs.writeFileSync(path.join(dir, 'MIX-02.04-01-SUMMARY.md'), '# Summary A\n');
+    // Form A2: PROJECT-M.P-plan-TYPE.md → P-plan-TYPE.md  (plan 2, avoids collision with Form C)
+    fs.writeFileSync(path.join(dir, 'MIX-02.04-02-PLAN.md'), '---\nphase: 2.4\nplan: 2\nwave: 1\n---\n# Plan A2\n');
     // Form B: PROJECT-M.P-TYPE.md → P-TYPE.md
     fs.writeFileSync(path.join(dir, 'MIX-02.04-CONTEXT.md'), '# Context\n');
-    // Form C: M.P-plan-TYPE.md (no project prefix) → P-plan-TYPE.md
-    fs.writeFileSync(path.join(dir, '02.04-01-PLAN.md'), '---\nphase: 2.4\nplan: 1\nwave: 1\n---\n# Plan C\n');
+    // Form C: M.P-plan-TYPE.md (no project prefix) → P-plan-TYPE.md  (plan 3, avoids collision)
+    fs.writeFileSync(path.join(dir, '02.04-03-PLAN.md'), '---\nphase: 2.4\nplan: 3\nwave: 1\n---\n# Plan C\n');
     // Form D: M.P-TYPE.md (no project prefix) → P-TYPE.md
     fs.writeFileSync(path.join(dir, '02.04-PATTERNS.md'), '# Patterns\n');
+    // Form E: M.P-RESEARCH.md → P-RESEARCH.md
+    fs.writeFileSync(path.join(dir, '02.04-RESEARCH.md'), '# Research\n');
     // Free-form doc: no phase prefix at all → untouched
     fs.writeFileSync(path.join(dir, 'FINDINGS.md'), '# Findings\n');
     gitCommit(tmpDir, 'fixture: mixed stale prefix forms');
@@ -761,11 +766,17 @@ describe('roadmap upgrade --convention bracket', () => {
       const hit = renames.find(r => r.from === from && r.to === to);
       assert.ok(hit, `expected rename {from:'${from}', to:'${to}'} in internalFileRenames; got: ${JSON.stringify(renames)}`);
     };
+    // Form A: project+milestone prefix stripped
     expectRename('MIX-02.04-01-PLAN.md', '04-01-PLAN.md');
     expectRename('MIX-02.04-01-SUMMARY.md', '04-01-SUMMARY.md');
+    expectRename('MIX-02.04-02-PLAN.md', '04-02-PLAN.md');
+    // Form B: project+milestone prefix stripped, no plan
     expectRename('MIX-02.04-CONTEXT.md', '04-CONTEXT.md');
-    expectRename('02.04-01-PLAN.md', '04-01-PLAN.md');
+    // Form C: milestone prefix stripped (no project)
+    expectRename('02.04-03-PLAN.md', '04-03-PLAN.md');
+    // Form D: milestone prefix stripped (no project, no plan)
     expectRename('02.04-PATTERNS.md', '04-PATTERNS.md');
+    expectRename('02.04-RESEARCH.md', '04-RESEARCH.md');
 
     // Free-form doc must NOT appear in renames
     const freeFormRename = renames.find(r => r.from === 'FINDINGS.md');
@@ -780,12 +791,15 @@ describe('roadmap upgrade --convention bracket', () => {
     // All normalized files exist
     assert.ok(fs.existsSync(path.join(dir, '04-01-PLAN.md')), '04-01-PLAN.md must exist after normalization');
     assert.ok(fs.existsSync(path.join(dir, '04-01-SUMMARY.md')), '04-01-SUMMARY.md must exist');
+    assert.ok(fs.existsSync(path.join(dir, '04-02-PLAN.md')), '04-02-PLAN.md must exist');
     assert.ok(fs.existsSync(path.join(dir, '04-CONTEXT.md')), '04-CONTEXT.md must exist');
+    assert.ok(fs.existsSync(path.join(dir, '04-03-PLAN.md')), '04-03-PLAN.md must exist');
     assert.ok(fs.existsSync(path.join(dir, '04-PATTERNS.md')), '04-PATTERNS.md must exist');
+    assert.ok(fs.existsSync(path.join(dir, '04-RESEARCH.md')), '04-RESEARCH.md must exist');
     // Stale forms must be gone
     assert.ok(!fs.existsSync(path.join(dir, 'MIX-02.04-01-PLAN.md')), 'stale MIX-02.04-01-PLAN.md must be gone');
     assert.ok(!fs.existsSync(path.join(dir, 'MIX-02.04-CONTEXT.md')), 'stale MIX-02.04-CONTEXT.md must be gone');
-    assert.ok(!fs.existsSync(path.join(dir, '02.04-01-PLAN.md')), 'stale 02.04-01-PLAN.md must be gone');
+    assert.ok(!fs.existsSync(path.join(dir, '02.04-03-PLAN.md')), 'stale 02.04-03-PLAN.md must be gone');
     assert.ok(!fs.existsSync(path.join(dir, '02.04-PATTERNS.md')), 'stale 02.04-PATTERNS.md must be gone');
     // Free-form doc untouched
     assert.ok(fs.existsSync(path.join(dir, 'FINDINGS.md')), 'FINDINGS.md (free-form) must still exist');
@@ -794,12 +808,14 @@ describe('roadmap upgrade --convention bracket', () => {
   test('[gap2] free-form docs with no phase-id prefix are left unchanged', () => {
     // Files that don't start with a phase-id token and don't have a TYPE suffix
     // matching the phase-artifact pattern must be left completely alone.
-    writeRoadmap(tmpDir, '# Roadmap\n\n## v1.0\n\n### Phase 4: Docs\n');
-    writeConfig(tmpDir, { project_code: 'DOC' });
+    // Note: heading-form phase entries (### Phase N:) use fallback milestone derivation
+    // (milestone = phase integer), so Phase 4 → milestone 04 → dir XYZ.04-04-slug.
+    writeRoadmap(tmpDir, '# Roadmap\n\n### Phase 4: Docs\n');
+    writeConfig(tmpDir, { project_code: 'FRD' });
 
-    const dir = path.join(tmpDir, '.planning', 'phases', 'DOC-04-docs');
+    const dir = path.join(tmpDir, '.planning', 'phases', 'FRD-04-docs');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'DOC-04-DOC-docs-PLAN.md'), '---\nphase: 4\nplan: 1\nwave: 1\n---\n# Plan\n');
+    fs.writeFileSync(path.join(dir, 'FRD-04-01-PLAN.md'), '---\nphase: 4\nplan: 1\nwave: 1\n---\n# Plan\n');
     // Free-form docs — no phase-id prefix at all
     fs.writeFileSync(path.join(dir, 'ENHANCEMENT-ISSUE.md'), '# Issue\n');
     fs.writeFileSync(path.join(dir, 'CAREKIT-DOGFOOD-FINDINGS.md'), '# Findings\n');
@@ -811,11 +827,15 @@ describe('roadmap upgrade --convention bracket', () => {
     const json = parseJson(result);
     assert.equal(json.success, true);
 
-    const newDir = path.join(tmpDir, '.planning', 'phases', 'DOC.01-04-docs');
+    // Phase 4 heading-form → milestone=04 (fallback), dir = FRD.04-04-docs
+    const newDir = path.join(tmpDir, '.planning', 'phases', 'FRD.04-04-docs');
+    assert.ok(fs.existsSync(newDir), `FRD.04-04-docs must exist after migration; phases: ${fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).join(',')}`);
     // Free-form docs must exist unchanged
     assert.ok(fs.existsSync(path.join(newDir, 'ENHANCEMENT-ISSUE.md')), 'ENHANCEMENT-ISSUE.md must be unchanged');
     assert.ok(fs.existsSync(path.join(newDir, 'CAREKIT-DOGFOOD-FINDINGS.md')), 'CAREKIT-DOGFOOD-FINDINGS.md must be unchanged');
     assert.ok(fs.existsSync(path.join(newDir, 'NOTES.md')), 'NOTES.md must be unchanged');
+    // Phase artifact file must be normalized
+    assert.ok(fs.existsSync(path.join(newDir, '04-01-PLAN.md')), '04-01-PLAN.md must exist (FRD-04-01-PLAN.md normalized)');
   });
 
   test('[gap1+gap2] idempotence: second --apply on migrated bare-int-dir project is no-op', () => {
