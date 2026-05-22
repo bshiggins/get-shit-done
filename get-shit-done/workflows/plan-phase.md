@@ -47,10 +47,10 @@ When `CONTEXT_WINDOW >= 500000`, the planner prompt includes the 3 most recent p
 
 Parse JSON for: `researcher_model`, `planner_model`, `checker_model`, `research_enabled`, `plan_checker_enabled`, `nyquist_validation_enabled`, `commit_docs`, `text_mode`, `phase_found`, `phase_dir`, `phase_number`, `phase_name`, `phase_slug`, `padded_phase`, `project_code`, `has_research`, `has_context`, `has_reviews`, `has_plans`, `plan_count`, `planning_exists`, `roadmap_exists`, `phase_req_ids`, `response_language`.
 
-Compute display label (D-25 — flip first dot to hyphen for canonical form; bracket with project_code if set):
+Compute display label (D-25/bracket-model — all-dot phase token, bracket with project.milestone if project_code is set):
 ```bash
-PHASE_LABEL=$(echo "${padded_phase}" | sed 's/\./-/')
-[ -n "${project_code}" ] && PHASE_LABEL="[${project_code}] ${PHASE_LABEL}"
+PHASE_LABEL="${padded_phase}"
+[ -n "${project_code}" ] && PHASE_LABEL="[${project_code}.${padded_phase%%.*}] ${padded_phase}"
 ```
 
 **If `response_language` is set:** Include `response_language: {value}` in all spawned subagent prompts so any user-facing output stays in the configured language.

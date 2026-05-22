@@ -313,7 +313,7 @@ Analyze the phase to identify gray areas. Use both `prior_decisions` and `codeba
 Present the domain boundary, prior decisions, and gray areas to the user.
 
 ```
-Phase [X]: [Name]
+[X]: [Name]
 Domain: [What this phase delivers — from your analysis]
 
 We'll clarify HOW to implement this. (New capabilities belong in other phases.)
@@ -416,7 +416,7 @@ Created: .planning/phases/${PADDED_PHASE}-${SLUG}/${PADDED_PHASE}-CONTEXT.md
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
-**Phase ${PHASE}: [Name]** — [Goal from ROADMAP.md] · **Dir:** `${DIR_PATH}` (compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`; if null, glob `.planning/phases/*${PHASE}*`)
+**[${project_code}.${padded_phase%%.*}] ${padded_phase}: [Name]** — [Goal from ROADMAP.md] · **Dir:** `${DIR_PATH}` (compute via `getPhaseDirFromPhaseId(phaseId, phaseName, projectCode)` from `./helpers.generated.cjs`; if null, glob `.planning/phases/*${padded_phase}*`)
 
 `/clear` then:
 
