@@ -733,10 +733,17 @@ function comparePhaseNum(a, b) {
 /**
  * Extract the phase token from a directory name.
  * Supports: '01-name', '1009A-name', '999.6-name', 'CK-01-name', 'PROJ-42-name'.
- * Returns the token portion (e.g. '01', '1009A', '999.6', 'PROJ-42') or the full name if no separator.
+ * Also supports bracket/Option-B form: 'CK.02-02.01-name' (GSD-02.02).
+ * Returns the token portion (e.g. '01', '1009A', '999.6', '02.01') or the full name if no separator.
  */
 function extractPhaseToken(dirName) {
-  // D-20 (Plan 11): try new one-hyphen-then-dots TOKEN form FIRST.
+  // GSD-02.02 bracket/Option-B form FIRST: CK.02-02.01-slug → extract all-dot phase token '02.01'
+  // Pattern: {PROJECT}[1-6 uppercase].{milestoneInt}-{phaseToken}[-|end]
+  // The '.' in the project prefix breaks the legacy '[A-Z]{1,6}-' branch — handle it here.
+  const bracketPrefix = dirName.match(/^[A-Z]{1,6}\.\d+-(\d+[A-Z]?(?:\.\d+)*)(?:-|$)/i);
+  if (bracketPrefix) return bracketPrefix[1];
+
+  // D-20 (Plan 11): try one-hyphen-then-dots TOKEN form.
   // TOKEN shape: \d+[A-Z]?-\d+(?:\.\d+)* — milestone integer, ONE hyphen, sub-index, then deeper dots.
   // Because TOKEN holds exactly ONE hyphen, the second hyphen in the dir name starts the slug.
 
@@ -1111,8 +1118,10 @@ function getRoadmapPhaseInternal(cwd, phaseNum) {
     // #3537: route through canonical padding-tolerant fragment. The prior
     // hand-rolled `isNumeric` branch only stripped padding on integer-only
     // ids and missed decimal padding (`02.7` against `Phase 2.7:` headings).
+    // GSD-02.02: bracket-tolerant alternation — matches both legacy 'Phase N:'
+    // headings AND bracket no-"Phase"-word headings '[GSD.02] N:'.
     const phasePattern = new RegExp(
-      `#{2,4}\\s*Phase\\s+${phaseMarkdownRegexSource(phaseNum)}:\\s*([^\\n]+)`,
+      `#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*|Phase\\s+)${phaseMarkdownRegexSource(phaseNum)}:\\s*([^\\n]+)`,
       'i'
     );
     const headerMatch = content.match(phasePattern);
@@ -1121,7 +1130,8 @@ function getRoadmapPhaseInternal(cwd, phaseNum) {
     const phaseName = headerMatch[1].trim();
     const headerIndex = headerMatch.index;
     const restOfContent = content.slice(headerIndex);
-    const nextHeaderMatch = restOfContent.match(/\n#{2,4}\s+Phase\s+[\w]/i);
+    // GSD-02.02: bracket-tolerant — matches both '### Phase N' and '### [PROJ.MM] N'
+    const nextHeaderMatch = restOfContent.match(/\n#{2,4}\s+(?:\[[^\]]+\]\s*|Phase\s+)[\w]/i);
     const sectionEnd = nextHeaderMatch ? headerIndex + nextHeaderMatch.index : content.length;
     const section = content.slice(headerIndex, sectionEnd).trim();
 
@@ -1798,8 +1808,10 @@ function getMilestonePhaseFilter(cwd, versionOverride) {
       }
     }
 
-    // Match both numeric phases (Phase 1:) and custom IDs (Phase PROJ-42:)
-    const phasePattern = /#{2,4}\s*Phase\s+([\w][\w.-]*)\s*:/gi;
+    // Match both numeric phases (Phase 1:) and bracket headings ([GSD.02] 1:)
+    // GSD-02.02: bracket-tolerant alternation — '(?:\[[^\]]+\]\s*|Phase\s+)'
+    // matches both legacy 'Phase N:' and bracket no-"Phase"-word '### [GSD.02] N:' headings.
+    const phasePattern = /#{2,4}\s*(?:\[[^\]]+\]\s*|Phase\s+)([\w][\w.-]*)\s*:/gi;
     let m;
     while ((m = phasePattern.exec(roadmap)) !== null) {
       milestonePhaseNums.add(m[1]);

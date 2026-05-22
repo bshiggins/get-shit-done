@@ -123,6 +123,13 @@ function getPhaseDirFromPhaseId(phaseId, phaseName = null, projectCode = '') {
 }
 
 function extractPhaseToken(dirName) {
+    // GSD-02.02 bracket/Option-B form FIRST: CK.02-02.01-slug → '02.01'
+    // The '.' in the project prefix breaks the legacy '[A-Z]{1,6}-' branch.
+    // This branch anchors on the {PROJECT}.{milestoneInt}- prefix and captures
+    // the all-dot phase token that follows.
+    const bracketPrefix = dirName.match(/^[A-Z]{1,6}\.\d+-(\d+[A-Z]?(?:\.\d+)*)(?:-|$)/i);
+    if (bracketPrefix)
+        return bracketPrefix[1];
     // D-20: Try project-code-prefixed one-hyphen-then-dots token:
     //   CK-02-04.03-slug → 02-04.03
     // Pattern: [A-Z]{1,6} '-' MILESTONE '-' SUBINDEX ('.' DEEPER)*

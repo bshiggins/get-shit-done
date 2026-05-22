@@ -499,36 +499,43 @@ export function comparePhaseNum(a: string, b: string): number {
 /**
  * Extract the phase token from a directory name.
  *
+ * **GSD-02.02 (bracket/Option-B model):** A new FIRST branch handles the
+ * bracket on-disk form `CK.02-02.01-slug` → `'02.01'` (all-dot phase token).
+ * The legacy `[A-Z]{1,6}-` branch can't match `CK.` (dot breaks the regex).
+ *
  * **D-20 (Plan 11): one-hyphen-then-dots TOKEN shape.**
- * The canonical token form is: `\d+[A-Z]?-\d+(?:\.\d+)*`
+ * The canonical D-20 token form is: `\d+[A-Z]?-\d+(?:\.\d+)*`
  * (milestone integer, optional letter, ONE hyphen, sub-index, then optional
  * deeper levels as dots). Example: `02-04.03`, `02-01`, `999-01`.
- *
- * Because the token contains exactly ONE hyphen, a second hyphen run in the
- * dir name can only be the slug — this one-hyphen rule resolves the
- * `…-02-01-404-page` slug-ambiguity by construction.
  *
  * **Backwards-tolerant:** also accepts the legacy all-dot form
  * (`\d+[A-Z]?(?:\.\d+)*`) so carekit dirs still in dot-form continue
  * to parse correctly until migrated.
  *
  * Supports:
- *   - `'02-01-name'` → `'02-01'` (new one-hyphen form)
+ *   - `'CK.02-02.01-slug'` → `'02.01'` (bracket/Option-B form — GSD-02.02)
+ *   - `'02-01-name'` → `'02-01'` (D-20 one-hyphen form)
  *   - `'02-04.03-name'` → `'02-04.03'` (one-hyphen + deeper dot)
- *   - `'CK-02-04.03-slug'` → `'02-04.03'` (project_code stripped)
+ *   - `'CK-02-04.03-slug'` → `'02-04.03'` (legacy project_code stripped)
  *   - `'01-name'` → `'01'` (legacy bare integer — still valid)
  *   - `'999.6-name'` → `'999.6'` (legacy all-dot — backwards-compat)
- *   - `'CK-01-name'` → `'CK-01'`? No — see below.
  *
  * IMPORTANT: For project-code-prefixed dirs the returned token does NOT
- * include the project_code. `'CK-02-04.03-slug'` → `'02-04.03'`.
+ * include the project_code. `'CK.02-02.04.03-slug'` → `'02.04.03'`.
  * This matches what callers (phaseTokenMatches, getMilestoneFromPhaseId)
  * pass as `normalized` — the project_code is always stripped first.
  *
  * @param dirName - Directory name to extract token from
- * @returns The token portion (e.g. '02-01', '02-04.03', '999.6', 'PROJ-42')
+ * @returns The token portion (e.g. '02.01', '02-01', '02-04.03', '999.6', 'PROJ-42')
  */
 export function extractPhaseToken(dirName: string): string {
+  // GSD-02.02 bracket/Option-B form FIRST: CK.02-02.01-slug → '02.01'
+  // The '.' in the project prefix breaks the legacy '[A-Z]{1,6}-' branch.
+  // This branch anchors on the {PROJECT}.{milestoneInt}- prefix and captures
+  // the all-dot phase token that follows.
+  const bracketPrefix = dirName.match(/^[A-Z]{1,6}\.\d+-(\d+[A-Z]?(?:\.\d+)*)(?:-|$)/i);
+  if (bracketPrefix) return bracketPrefix[1]!;
+
   // D-20: Try project-code-prefixed one-hyphen-then-dots token:
   //   CK-02-04.03-slug → 02-04.03
   // Pattern: [A-Z]{1,6} '-' MILESTONE '-' SUBINDEX ('.' DEEPER)*

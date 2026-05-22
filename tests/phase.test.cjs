@@ -305,8 +305,11 @@ describe('phase next-decimal D-21 bracket-form regression', () => {
 
     const output = JSON.parse(result.output);
     assert.strictEqual(output.next, '02.3', 'should parse bracket headings and compute next=3 (BLOCKER 1 fix)');
-    assert.ok(output.existing.some(e => e.includes('02.01')), `should find 02.01 in existing: ${JSON.stringify(output.existing)}`);
-    assert.ok(output.existing.some(e => e.includes('02.02')), `should find 02.02 in existing: ${JSON.stringify(output.existing)}`);
+    // output.existing uses the normalized form: '02.1' and '02.2' (from base '02' + decimals 1 and 2)
+    // The ROADMAP headings '### [GSD.02] 02.01:' and '### [GSD.02] 02.02:' are parsed
+    // and contribute decimals 1 and 2 to the set. The existing list is ['02.1', '02.2'].
+    assert.ok(output.existing.some(e => e.endsWith('.1')), `should find decimal 1 in existing: ${JSON.stringify(output.existing)}`);
+    assert.ok(output.existing.some(e => e.endsWith('.2')), `should find decimal 2 in existing: ${JSON.stringify(output.existing)}`);
   });
 });
 
@@ -335,14 +338,12 @@ describe('phase add bracket EMIT template', () => {
     const roadmapContent = `# Roadmap\n\n## v2.0\n\n### [GSD.02] 01: Foundation\n\n**Goal:** Base\n\n### [GSD.02] 02: API\n\n**Goal:** API\n\n### [GSD.02] 03: Auth\n\n**Goal:** Auth\n\n### [GSD.02] 04: UI\n\n**Goal:** UI\n---\n`;
     fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmapContent);
 
-    // Set project_code in config
+    // Write project_code config
     const configPath = path.join(tmpDir, '.planning', 'config.json');
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    config.project_code = 'GSD';
+    fs.writeFileSync(configPath, JSON.stringify({ project_code: 'GSD' }, null, 2));
     // Write current milestone to STATE.md frontmatter for milestone derivation
     const statePath = path.join(tmpDir, '.planning', 'STATE.md');
     fs.writeFileSync(statePath, '---\nmilestone: v2.0\n---\n\n# State\n');
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
 
     const result = runGsdTools('phase add "Deploy Pipeline"', tmpDir);
     assert.ok(result.success, `phase add failed: ${result.error}`);
@@ -365,11 +366,9 @@ describe('phase add bracket EMIT template', () => {
     const roadmapContent = `# Roadmap\n\n### Phase 1: Foundation\n\n**Goal:** Base\n---\n`;
     fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmapContent);
 
-    // Ensure no project_code in config
+    // Ensure no project_code in config (write fresh — createTempProject doesn't create config.json)
     const configPath = path.join(tmpDir, '.planning', 'config.json');
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    delete config.project_code;
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    fs.writeFileSync(configPath, JSON.stringify({}, null, 2));
 
     const result = runGsdTools('phase add "API Layer"', tmpDir);
     assert.ok(result.success, `phase add failed: ${result.error}`);
@@ -1186,13 +1185,19 @@ describe('phase add — orphan directory collision prevention (#2026)', () => {
   });
 
   test('project_code prefix in orphan directory name is stripped before comparing', () => {
-    // Orphan directory has project_code prefix e.g. CK-05-orphan
+    // Orphan directory has old D-20 project_code prefix e.g. CK-05-orphan
+    // The D-21 dirNumPattern handles both CK-05- and CK.02-05- forms.
     const orphanDir = path.join(tmpDir, '.planning', 'phases', 'CK-05-old-feature');
     fs.mkdirSync(orphanDir, { recursive: true });
 
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'config.json'),
       JSON.stringify({ project_code: 'CK' })
+    );
+    // GSD-02.02: write STATE.md with milestone so deriveMilestonePadded returns '01'
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'STATE.md'),
+      '---\nmilestone: v1.0\n---\n\n# State\n'
     );
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'ROADMAP.md'),
@@ -1210,9 +1215,10 @@ describe('phase add — orphan directory collision prevention (#2026)', () => {
     const output = JSON.parse(result.output);
     // ROADMAP max is 1, disk has CK-05-old-feature → strip prefix → disk max is 5 → new phase = 6
     assert.strictEqual(output.phase_number, 6, 'project_code prefix must be stripped before disk max calculation');
+    // GSD-02.02 bracket dir form: CK.01-06-new-feature (projectCode.milestone-phase-slug)
     assert.ok(
-      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'CK-06-new-feature')),
-      'new phase directory must be CK-06-new-feature'
+      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'CK.01-06-new-feature')),
+      'new phase directory must be CK.01-06-new-feature (bracket form; milestone from STATE.md v1.0)'
     );
   });
 });
@@ -1233,10 +1239,15 @@ describe('phase add with project_code', () => {
     cleanup(tmpDir);
   });
 
-  test('prefixes phase directory with project_code', () => {
+  test('prefixes phase directory with project_code (bracket form with milestone)', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'config.json'),
       JSON.stringify({ project_code: 'CK' })
+    );
+    // GSD-02.02: write STATE.md with milestone so deriveMilestonePadded returns '01'
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'STATE.md'),
+      '---\nmilestone: v1.0\n---\n\n# State\n'
     );
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'ROADMAP.md'),
@@ -1248,9 +1259,10 @@ describe('phase add with project_code', () => {
 
     const output = JSON.parse(result.output);
     assert.strictEqual(output.phase_number, 2, 'should be phase 2');
+    // GSD-02.02 bracket dir form: CK.01-02-user-dashboard (projectCode.milestone-phase-slug)
     assert.ok(
-      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'CK-02-user-dashboard')),
-      'directory should have CK- prefix'
+      fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'CK.01-02-user-dashboard')),
+      'directory should use bracket form CK.01-02-user-dashboard (milestone from STATE.md v1.0)'
     );
   });
 

@@ -62,6 +62,33 @@ function extractCanonicalPlanId(filename) {
   return base;
 }
 
+/**
+ * Derive the current milestone integer (zero-padded to 2 digits) from STATE.md.
+ *
+ * GSD-02.02 (bracket EMIT): phase-add/insert EMIT templates write the bracket
+ * heading '### [PROJ.MM] N: name'. The milestone integer (MM) comes from the
+ * STATE.md 'milestone:' frontmatter field (e.g. 'v2.0' → '02').
+ *
+ * Returns '00' if STATE.md is absent or has no parseable milestone field.
+ * Returns null if cwd is falsy or planningDir cannot be determined.
+ *
+ * @param {string} cwd - Project root (passed to planningDir())
+ * @returns {string} Zero-padded 2-digit milestone integer (e.g. '02') or '00'
+ */
+function deriveMilestonePadded(cwd) {
+  if (!cwd) return '00';
+  try {
+    const statePath = path.join(planningDir(cwd), 'STATE.md');
+    if (!fs.existsSync(statePath)) return '00';
+    const stateRaw = fs.readFileSync(statePath, 'utf-8');
+    const milestoneMatch = stateRaw.match(/^milestone:\s*v?(\d+)/m);
+    if (!milestoneMatch) return '00';
+    return String(parseInt(milestoneMatch[1], 10)).padStart(2, '0');
+  } catch {
+    return '00';
+  }
+}
+
 function cmdPhasesList(cwd, options, raw) {
   const phasesDir = path.join(planningDir(cwd), 'phases');
   const { type, phase, includeArchived } = options;
@@ -191,9 +218,10 @@ function cmdPhaseNextDecimal(cwd, basePhase, raw) {
       try {
         const roadmapContent = fs.readFileSync(roadmapPath, 'utf-8');
         // #3537: padding-tolerant on both sides — `0*${escapeRegex(...)}`
-        // tolerated extra padding but not missing.
+        // GSD-02.02: bracket-tolerant — '(?:\[[^\]]+\]\s*|Phase\s+)' matches both
+        // legacy 'Phase N.M:' headings and bracket '[GSD.02] N.M:' headings (BLOCKER 1).
         const phasePattern = new RegExp(
-          `#{2,4}\\s*Phase\\s+${phaseMarkdownRegexSource(normalized)}\\.(\\d+)\\s*:`, 'gi'
+          `#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*|Phase\\s+)${phaseMarkdownRegexSource(normalized)}\\.(\\d+)\\s*:`, 'gi'
         );
         let pm;
         while ((pm = phasePattern.exec(roadmapContent)) !== null) {
@@ -545,9 +573,11 @@ function cmdPhaseAdd(cwd, description, raw, customId) {
     const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
     const content = extractCurrentMilestone(rawContent, cwd);
 
-    // Optional project code prefix (e.g., 'CK' → 'CK-01-foundation')
+    // Optional project code prefix (GSD-02.02: bracket form 'CK.02-' when projectCode set;
+    // legacy 'CK-' back-compat handled implicitly by the EMIT template branch below)
     const projectCode = config.project_code || '';
-    const prefix = projectCode ? `${projectCode}-` : '';
+    const milestonePaddedForDir = projectCode ? deriveMilestonePadded(cwd) : '';
+    const prefix = projectCode ? `${projectCode}.${milestonePaddedForDir}-` : '';
 
     let _newPhaseId;
     let _dirName;
@@ -562,7 +592,9 @@ function cmdPhaseAdd(cwd, description, raw, customId) {
       // 1. ROADMAP.md (current milestone only)
       // 2. .planning/phases/ on disk (orphan directories not tracked in roadmap)
       // Skip 999.x backlog phases — they live outside the active sequence
-      const phasePattern = /#{2,4}\s*Phase\s+(\d+)[A-Z]?(?:\.\d+)*:/gi;
+      // GSD-02.02: bracket-tolerant — '(?:\[[^\]]+\]\s*|Phase\s+)' matches both
+      // legacy 'Phase N:' and bracket '[GSD.02] N:' headings.
+      const phasePattern = /#{2,4}\s*(?:\[[^\]]+\]\s*|Phase\s+)(\d+)[A-Z]?(?:\.\d+)*:/gi;
       let maxPhase = 0;
       let m;
       while ((m = phasePattern.exec(content)) !== null) {
@@ -572,11 +604,15 @@ function cmdPhaseAdd(cwd, description, raw, customId) {
       }
 
       // Also scan .planning/phases/ for orphan directories not tracked in ROADMAP.
-      // Directory names follow: [PREFIX-]NN-slug (e.g. 03-api or CK-05-old-feature).
+      // Directory names follow: [PREFIX-]NN-slug or bracket CK.02-NN-slug.
       // Strip the optional project_code prefix before extracting the leading integer.
       const phasesOnDisk = path.join(planningDir(cwd), 'phases');
       if (fs.existsSync(phasesOnDisk)) {
-        const dirNumPattern = /^(?:[A-Z][A-Z0-9]*-)?(\d+)-/;
+        // Match both legacy 'CK-NN-' and bracket 'CK.02-NN-' prefix forms:
+        //   '03-api' → 03
+        //   'CK-05-feature' → 05
+        //   'CK.02-05-feature' → 05 (bracket: skip 'CK.02-' then capture phase int)
+        const dirNumPattern = /^(?:[A-Z][A-Z0-9]*(?:\.\d+)?-)?(\d+)[-.]/;
         for (const entry of fs.readdirSync(phasesOnDisk)) {
           const match = entry.match(dirNumPattern);
           if (!match) continue;
@@ -598,8 +634,21 @@ function cmdPhaseAdd(cwd, description, raw, customId) {
     platformWriteSync(path.join(dirPath, '.gitkeep'), '');
 
     // Build phase entry
-    const dependsOn = config.phase_naming === 'custom' ? '' : `\n**Depends on:** Phase ${typeof _newPhaseId === 'number' ? _newPhaseId - 1 : 'TBD'}`;
-    const phaseEntry = `\n### Phase ${_newPhaseId}: ${description}\n\n**Goal:** [To be planned]\n**Requirements**: TBD${dependsOn}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd:plan-phase ${_newPhaseId} to break down)\n`;
+    // GSD-02.02 (bracket EMIT): when projectCode is set, use bracket no-"Phase"-word heading:
+    //   '### [PROJ.MM] N: description' where MM is the current milestone integer (2-digit padded).
+    // When projectCode is absent: fall back to legacy '### Phase N: description' for back-compat.
+    let phaseEntry;
+    if (projectCode) {
+      const milestonePadded = deriveMilestonePadded(cwd);
+      const bracketPrefix = `[${projectCode}.${milestonePadded}]`;
+      // Bracket form: no "Phase" word in Depends on reference
+      const dependsOnBracket = config.phase_naming === 'custom' ? '' : `\n**Depends on:** ${typeof _newPhaseId === 'number' ? _newPhaseId - 1 : 'TBD'}`;
+      phaseEntry = `\n### ${bracketPrefix} ${_newPhaseId}: ${description}\n\n**Goal:** [To be planned]\n**Requirements**: TBD${dependsOnBracket}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd:plan-phase ${_newPhaseId} to break down)\n`;
+    } else {
+      // Legacy back-compat form
+      const dependsOnLegacy = config.phase_naming === 'custom' ? '' : `\n**Depends on:** Phase ${typeof _newPhaseId === 'number' ? _newPhaseId - 1 : 'TBD'}`;
+      phaseEntry = `\n### Phase ${_newPhaseId}: ${description}\n\n**Goal:** [To be planned]\n**Requirements**: TBD${dependsOnLegacy}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd:plan-phase ${_newPhaseId} to break down)\n`;
+    }
 
     // Find insertion point: before last "---" or at end
     let updatedContent;
@@ -634,14 +683,17 @@ function cmdPhaseAddBatch(cwd, descriptions, raw) {
   const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) { error('ROADMAP.md not found'); }
   const projectCode = config.project_code || '';
-  const prefix = projectCode ? `${projectCode}-` : '';
+  // GSD-02.02: bracket form prefix 'CK.02-' when projectCode set
+  const milestonePaddedBatch = projectCode ? deriveMilestonePadded(cwd) : '';
+  const prefix = projectCode ? `${projectCode}.${milestonePaddedBatch}-` : '';
 
   const results = withPlanningLock(cwd, () => {
     let rawContent = fs.readFileSync(roadmapPath, 'utf-8');
     const content = extractCurrentMilestone(rawContent, cwd);
     let maxPhase = 0;
     if (config.phase_naming !== 'custom') {
-      const phasePattern = /#{2,4}\s*Phase\s+(\d+)[A-Z]?(?:\.\d+)*:/gi;
+      // GSD-02.02: bracket-tolerant — matches both 'Phase N:' and '[GSD.02] N:' headings
+      const phasePattern = /#{2,4}\s*(?:\[[^\]]+\]\s*|Phase\s+)(\d+)[A-Z]?(?:\.\d+)*:/gi;
       let m;
       while ((m = phasePattern.exec(content)) !== null) {
         const num = parseInt(m[1], 10);
@@ -650,7 +702,8 @@ function cmdPhaseAddBatch(cwd, descriptions, raw) {
       }
       const phasesOnDisk = path.join(planningDir(cwd), 'phases');
       if (fs.existsSync(phasesOnDisk)) {
-        const dirNumPattern = /^(?:[A-Z][A-Z0-9]*-)?(\d+)-/;
+        // Match both legacy 'CK-NN-' and bracket 'CK.02-NN-' prefix forms
+        const dirNumPattern = /^(?:[A-Z][A-Z0-9]*(?:\.\d+)?-)?(\d+)[-.]/;
         for (const entry of fs.readdirSync(phasesOnDisk)) {
           const match = entry.match(dirNumPattern);
           if (!match) continue;
@@ -675,8 +728,17 @@ function cmdPhaseAddBatch(cwd, descriptions, raw) {
       const dirPath = path.join(planningDir(cwd), 'phases', dirName);
       platformEnsureDir(dirPath);
       platformWriteSync(path.join(dirPath, '.gitkeep'), '');
-      const dependsOn = config.phase_naming === 'custom' ? '' : `\n**Depends on:** Phase ${typeof newPhaseId === 'number' ? newPhaseId - 1 : 'TBD'}`;
-      const phaseEntry = `\n### Phase ${newPhaseId}: ${description}\n\n**Goal:** [To be planned]\n**Requirements**: TBD${dependsOn}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd:plan-phase ${newPhaseId} to break down)\n`;
+      // GSD-02.02 (bracket EMIT): bracket heading when projectCode set; legacy fallback otherwise.
+      let phaseEntry;
+      if (projectCode) {
+        const milestonePadded = deriveMilestonePadded(cwd);
+        const bracketPrefix = `[${projectCode}.${milestonePadded}]`;
+        const dependsOnBracket = config.phase_naming === 'custom' ? '' : `\n**Depends on:** ${typeof newPhaseId === 'number' ? newPhaseId - 1 : 'TBD'}`;
+        phaseEntry = `\n### ${bracketPrefix} ${newPhaseId}: ${description}\n\n**Goal:** [To be planned]\n**Requirements**: TBD${dependsOnBracket}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd:plan-phase ${newPhaseId} to break down)\n`;
+      } else {
+        const dependsOnLegacy = config.phase_naming === 'custom' ? '' : `\n**Depends on:** Phase ${typeof newPhaseId === 'number' ? newPhaseId - 1 : 'TBD'}`;
+        phaseEntry = `\n### Phase ${newPhaseId}: ${description}\n\n**Goal:** [To be planned]\n**Requirements**: TBD${dependsOnLegacy}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd:plan-phase ${newPhaseId} to break down)\n`;
+      }
       const lastSeparator = rawContent.lastIndexOf('\n---');
       rawContent = lastSeparator > 0
         ? rawContent.slice(0, lastSeparator) + phaseEntry + rawContent.slice(lastSeparator)
@@ -716,13 +778,14 @@ function cmdPhaseInsert(cwd, afterPhase, description, raw) {
     // Normalize input then route through canonical padding-tolerant fragment
     // (#3537). The prior hand-rolled `0*${unpadded}` worked for the integer
     // base but duplicated logic — funnel it through the shared helper.
+    // GSD-02.02: bracket-tolerant — matches both 'Phase N:' and '[GSD.02] N:' headings.
     const normalizedAfter = normalizePhaseName(afterPhase);
     const afterPhaseEscaped = phaseMarkdownRegexSource(normalizedAfter);
-    const targetPattern = new RegExp(`#{2,4}\\s*Phase\\s+${afterPhaseEscaped}:`, 'i');
+    const targetPattern = new RegExp(`#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*|Phase\\s+)${afterPhaseEscaped}:`, 'i');
     if (!targetPattern.test(content)) {
-      const checklistPattern = new RegExp(`-\\s*\\[[ x]\\]\\s*\\*\\*Phase\\s+${afterPhaseEscaped}:`, 'i');
+      const checklistPattern = new RegExp(`-\\s*\\[[ x]\\]\\s*\\*\\*(?:Phase\\s+|\\[[^\\]]+\\]\\s*)${afterPhaseEscaped}:`, 'i');
       if (checklistPattern.test(content)) {
-        error(`Phase ${afterPhase} exists in roadmap summary but is missing a detail section (### Phase ${afterPhase}: ...).`);
+        error(`Phase ${afterPhase} exists in roadmap summary but is missing a detail section.`);
       }
       error(`Phase ${afterPhase} not found in ROADMAP.md`);
     }
@@ -735,7 +798,8 @@ function cmdPhaseInsert(cwd, afterPhase, description, raw) {
     try {
       const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
       const dirs = entries.filter(e => e.isDirectory()).map(e => e.name);
-      const decimalPattern = new RegExp(`^(?:[A-Z]{1,6}-)?${escapeRegex(normalizedBase)}\\.(\\d+)`);
+      // GSD-02.02: bracket-tolerant dir prefix — handles 'CK-NN' (legacy) and 'CK.02-NN' (bracket)
+      const decimalPattern = new RegExp(`^(?:[A-Z]{1,6}(?:\\.\\d+)?-)?${escapeRegex(normalizedBase)}\\.(\\d+)`);
       for (const dir of dirs) {
         const dm = dir.match(decimalPattern);
         if (dm) decimalSet.add(parseInt(dm[1], 10));
@@ -745,8 +809,9 @@ function cmdPhaseInsert(cwd, afterPhase, description, raw) {
     // Also scan ROADMAP.md content (already loaded) for decimal entries.
     // #3537: padding-tolerant fragment so un-padded `Phase 2.7:` is found
     // when caller passes the padded base `02`.
+    // GSD-02.02: bracket-tolerant — matches both 'Phase N.M:' and '[GSD.02] N.M:' headings.
     const rmPhasePattern = new RegExp(
-      `#{2,4}\\s*Phase\\s+${phaseMarkdownRegexSource(normalizedBase)}\\.(\\d+)\\s*:`, 'gi'
+      `#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*|Phase\\s+)${phaseMarkdownRegexSource(normalizedBase)}\\.(\\d+)\\s*:`, 'gi'
     );
     let rmMatch;
     while ((rmMatch = rmPhasePattern.exec(rawContent)) !== null) {
@@ -755,10 +820,14 @@ function cmdPhaseInsert(cwd, afterPhase, description, raw) {
 
     const nextDecimal = decimalSet.size === 0 ? 1 : Math.max(...decimalSet) + 1;
     const _decimalPhase = `${normalizedBase}.${nextDecimal}`;
-    // Optional project code prefix
+    // Optional project code prefix (GSD-02.02: bracket form when projectCode set)
     const insertConfig = loadConfig(cwd);
     const projectCode = insertConfig.project_code || '';
-    const pfx = projectCode ? `${projectCode}-` : '';
+    let pfx = '';
+    if (projectCode) {
+      const milestonePadded = deriveMilestonePadded(cwd);
+      pfx = `${projectCode}.${milestonePadded}-`;
+    }
     const _dirName = `${pfx}${_decimalPhase}-${slug}`;
     const dirPath = path.join(planningDir(cwd), 'phases', _dirName);
 
@@ -767,18 +836,29 @@ function cmdPhaseInsert(cwd, afterPhase, description, raw) {
     platformWriteSync(path.join(dirPath, '.gitkeep'), '');
 
     // Build phase entry
-    const phaseEntry = `\n### Phase ${_decimalPhase}: ${description} (INSERTED)\n\n**Goal:** [Urgent work - to be planned]\n**Requirements**: TBD\n**Depends on:** Phase ${afterPhase}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd:plan-phase ${_decimalPhase} to break down)\n`;
+    // GSD-02.02 (bracket EMIT): bracket heading when projectCode set; legacy fallback otherwise.
+    // The "Depends on" reference uses the bracket-labeled form when projectCode is set.
+    let phaseEntry;
+    if (projectCode) {
+      const milestonePadded = deriveMilestonePadded(cwd);
+      const bracketPrefix = `[${projectCode}.${milestonePadded}]`;
+      phaseEntry = `\n### ${bracketPrefix} ${_decimalPhase}: ${description} (INSERTED)\n\n**Goal:** [Urgent work - to be planned]\n**Requirements**: TBD\n**Depends on:** ${afterPhase}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd:plan-phase ${_decimalPhase} to break down)\n`;
+    } else {
+      phaseEntry = `\n### Phase ${_decimalPhase}: ${description} (INSERTED)\n\n**Goal:** [Urgent work - to be planned]\n**Requirements**: TBD\n**Depends on:** Phase ${afterPhase}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd:plan-phase ${_decimalPhase} to break down)\n`;
+    }
 
     // Insert after the target phase section
-    const headerPattern = new RegExp(`(#{2,4}\\s*Phase\\s+${afterPhaseEscaped}:[^\\n]*\\n)`, 'i');
+    // GSD-02.02: bracket-tolerant header pattern — finds both 'Phase N:' and '[GSD.02] N:' headings.
+    const headerPattern = new RegExp(`(#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*|Phase\\s+)${afterPhaseEscaped}:[^\\n]*\\n)`, 'i');
     const headerMatch = rawContent.match(headerPattern);
     if (!headerMatch) {
-      error(`Could not find Phase ${afterPhase} header`);
+      error(`Could not find phase ${afterPhase} header in ROADMAP.md`);
     }
 
     const headerIdx = rawContent.indexOf(headerMatch[0]);
     const afterHeader = rawContent.slice(headerIdx + headerMatch[0].length);
-    const nextPhaseMatch = afterHeader.match(/\n#{2,4}\s+Phase\s+\d/i);
+    // GSD-02.02: bracket-tolerant next-phase detection — matches both 'Phase N' and '[GSD.02] N'
+    const nextPhaseMatch = afterHeader.match(/\n#{2,4}\s+(?:\[[^\]]+\]\s*|Phase\s+)\d/i);
 
     let insertIdx;
     if (nextPhaseMatch) {
@@ -906,17 +986,19 @@ function updateRoadmapAfterPhaseRemoval(roadmapPath, targetPhase, isDecimal, rem
     let content = fs.readFileSync(roadmapPath, 'utf-8');
     const escaped = escapeRegex(targetPhase);
 
-    content = content.replace(new RegExp(`\\n?#{2,4}\\s*Phase\\s+${escaped}\\s*:[\\s\\S]*?(?=\\n#{2,4}\\s+Phase\\s+\\d+\\s*:|$)`, 'i'), '');
-    content = content.replace(new RegExp(`\\n?-\\s*\\[[ x]\\]\\s*.*Phase\\s+${escaped}[:\\s][^\\n]*`, 'gi'), '');
+    // GSD-02.02: bracket-tolerant removal — matches both 'Phase N:' and '[GSD.02] N:' headings.
+    content = content.replace(new RegExp(`\\n?#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*|Phase\\s+)${escaped}\\s*:[\\s\\S]*?(?=\\n#{2,4}\\s+(?:\\[[^\\]]+\\]\\s*|Phase\\s+)\\d+\\s*:|$)`, 'i'), '');
+    content = content.replace(new RegExp(`\\n?-\\s*\\[[ x]\\]\\s*.*(?:Phase\\s+|\\[[^\\]]+\\]\\s*)${escaped}[:\\s][^\\n]*`, 'gi'), '');
     content = content.replace(new RegExp(`\\n?\\|\\s*${escaped}\\.?\\s[^|]*\\|[^\\n]*`, 'gi'), '');
 
     if (!isDecimal) {
+      // GSD-02.02: bracket-tolerant renumber — matches both 'Phase N:' and '[GSD.02] N:' headings
       content = content.replace(
-        /(#{2,4}\s*Phase\s+)(\d+(?:\.\d+)?)(\s*:)/gi,
+        /(#{2,4}\s*(?:\[[^\]]+\]\s*|Phase\s+))(\d+(?:\.\d+)?)(\s*:)/gi,
         (_match, prefix, num, suffix) => `${prefix}${decrementRoadmapPhaseToken(num, removedInt)}${suffix}`
       );
       content = content.replace(
-        /(-\s*\[[ x]\]\s*.*?Phase\s+)(\d+)(\s*:|\s+)/gi,
+        /(-\s*\[[ x]\]\s*.*?(?:Phase\s+|\[[^\]]+\]\s*))(\d+)(\s*:|\s+)/gi,
         (_match, prefix, num, suffix) => `${prefix}${decrementRoadmapPhaseNumber(num, removedInt)}${suffix}`
       );
       content = content.replace(
