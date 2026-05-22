@@ -1,5 +1,5 @@
 {
-  "generated": "2026-05-15",
+  "generated": "2026-05-22",
   "families": {
     "agents": [
       "gsd-advisor-researcher",
@@ -221,6 +221,7 @@
       "model-profiles.md",
       "mvp-concepts.md",
       "phase-argument-parsing.md",
+      "phase-id-convention.md",
       "planner-antipatterns.md",
       "planner-chunked.md",
       "planner-gap-closure.md",

@@ -262,7 +262,7 @@ Full roster at `get-shit-done/workflows/*.md`. Workflows are thin orchestrators 
 
 ---
 
-## References (61 shipped)
+## References (62 shipped)
 
 Full roster at `get-shit-done/references/*.md`. References are shared knowledge documents that workflows and agents `@-reference`. The groupings below match [`docs/ARCHITECTURE.md`](ARCHITECTURE.md#references-get-shit-donereferencesmd) — core, workflow, thinking-model clusters, and the modular planner decomposition.
 
@@ -303,6 +303,7 @@ Full roster at `get-shit-done/references/*.md`. References are shared knowledge 
 | `artifact-types.md` | Planning artifact type definitions. |
 | `phase-argument-parsing.md` | Phase argument parsing conventions. |
 | `decimal-phase-calculation.md` | Decimal sub-phase numbering rules. |
+| `phase-id-convention.md` | Annotated-grammar reference for the bracket-model phase ID convention (`[PROJECT.MM] phase.sub-plan`); onboarding and training material for implementers. |
 | `workstream-flag.md` | Workstream active-pointer conventions (`--ws`). |
 | `user-profiling.md` | User behavioral profiling detection heuristics. |
 | `thinking-partner.md` | Conditional thinking-partner activation at decision points. |
