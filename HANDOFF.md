@@ -1,5 +1,30 @@
 # HANDOFF — get-shit-done
 
+## ✅ STATUS (2026-05-22): bracket model IMPLEMENTED + GSD self-migrated; Wave 3 partial
+
+Phase **GSD.02-02** (bracket-model re-foundation) is built and green. Branch: `feat/milestone-prefixed-phase-ids`. Suite **9459/9460** (only pre-existing `bug-3164` red). The PIVOT spec below is now the implemented design.
+
+**DONE this session (all committed):**
+- **Read-side + emit foundation** (Wave 1, `02.02-01`): D-20 hyphen-flip reverted; `getPhaseDisplayLabel(phaseId, projectCodeWithMilestone)` renders `[GSD.02] 02`; `extractPhaseToken` bracket-prefix fix; phase.cjs/core.cjs scan+emit retargeted; D-21 matcher kept.
+- **Migrator + validator** (Wave 2, `02.02-02`): bracket EMIT, 3 input forms, idempotent, `phase_id_convention:'bracket'`, D-22 drift gate.
+- **Statusline + reference doc** (Wave 2, `02.02-03`): bracket token render (milestone in bracket), `references/phase-id-convention.md` annotated grammar.
+- **Gap-closure**: stale tests updated to bracket form (statusline/phase-dir/lifecycle); `references` inventory regen.
+- **Migrator generalized + 3 bugs fixed** (TDD, project-agnostic, 38/38): bare-integer dirs (milestone from `## vN.M` OR bold `**[XX] vN.M —**`); stale-prefix file normalization; git-mv→fs fallback for untracked; atomic apply w/ rollback; structured-only cross-ref rewrite.
+- **Migrate-first on GSD's OWN dirs**: `GSD.01-01-…`, `GSD.02-01-…`, `GSD.02-02-…` on disk; 48 internal files → prefix-less Option-B; ROADMAP bracket headings; drift gate now 0. (One tracked file via `git mv`; rest gitignored via fs fallback.)
+
+**LOCKED grammar additions this session (Brandon):** one-canonical-form EVERYWHERE incl. ROADMAP headings, no literal "Phase" word; `phase_id_convention: 'bracket'`; legacy fallback (no project_code) drops "Phase" too → bare `2.1`; ship `references/phase-id-convention.md` as onboarding.
+
+**DEFERRED to a fresh focused session (Wave 3 Tasks 2-3 + 2 migrator gaps):**
+1. **carekit dogfood** — disposable worktree `~/code/carekit-worktrees/gsd-dogfood`; carekit's `.planning` IS git-tracked → git-mv path applies (clean scale test). The migrator's "any real-world project" bar wants this second test bed.
+2. **Rewrite issue #3712** to the bracket proposal (gated on Brandon approval; `gh --repo gsd-build/get-shit-done`).
+3. **Clean-reinstall statusline** to `~/.claude/hooks/` (HQ-side commit is Brandon's).
+4. **Migrator residual gap A** — git stderr noise: apply functionally completes via fs fallback but `git mv` errors pollute JSON output (`success:false` despite completing). Detect untracked BEFORE attempting git mv.
+5. **Migrator residual gap B** — Phase-Details heading rewrite missed v1.0 bare-integer `### [GSD] Phase N:` headings (hand-fixed this session); generalize the heading-rewrite.
+
+Full detail: `.planning/phases/GSD.02-02-bracket-model-phase-id-convention/02-04-SUMMARY.md`. Rollback SHA `2ce76321`.
+
+---
+
 ## 🔄 PIVOT (2026-05-20): bracket model `[project.milestone] phase.subphase-plan`
 
 **Decision (Brandon-directed, end of a long session):** Re-architect the naming convention away from milestone-**prefixed** phase IDs (milestone *inside* the token, `CK-02-02.01`) to the **bracket model** — surfaced everywhere as:
