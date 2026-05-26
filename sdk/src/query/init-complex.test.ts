@@ -187,6 +187,22 @@ describe('initProgress', () => {
     expect(phase10?.status).toBe('in_progress');
   });
 
+  it('surfaces bracket on-disk phase dirs with the bare phase number (GSD-02.02 read-path sweep)', async () => {
+    // Bracket dir starts with a letter — the prior leading-digit regex set
+    // number=<full dir>. Milestone (02) is in the prefix; number must be 03.
+    const bracketPhase = join(tmpDir, '.planning', 'phases', 'GSD.02-03-bracket');
+    await mkdir(bracketPhase, { recursive: true });
+    await writeFile(join(bracketPhase, '03-01-PLAN.md'), '');
+
+    const result = await initProgress([], tmpDir);
+    const data = result.data as Record<string, unknown>;
+    const phases = data.phases as Record<string, unknown>[];
+
+    const bracketEntry = phases.find(p => p.number === '03');
+    expect(bracketEntry).toBeDefined();
+    expect(bracketEntry?.name).toBe('bracket');
+  });
+
   it('returns null paused_at when STATE.md has no pause', async () => {
     const result = await initProgress([], tmpDir);
     const data = result.data as Record<string, unknown>;

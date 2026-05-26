@@ -33,6 +33,8 @@ import {
   phaseTokenMatches,
   resolveAgentsDir,
   toPosixPath,
+  extractPhaseNumber,
+  extractPhaseNumberAndName,
 } from './helpers.js';
 import {
   getMilestoneInfo,
@@ -378,16 +380,16 @@ export const initProgress: QueryHandler = async (_args, projectDir, workstream) 
       .filter(e => e.isDirectory())
       .map(e => e.name)
       .sort((a, b) => {
-        const pa = a.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
-        const pb = b.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
+        const pa = extractPhaseNumber(a); // GSD-02.02: bracket-aware
+        const pb = extractPhaseNumber(b);
         if (!pa || !pb) return a.localeCompare(b);
-        return parseInt(pa[1], 10) - parseInt(pb[1], 10);
+        return parseInt(pa, 10) - parseInt(pb, 10);
       });
 
     for (const dir of dirs) {
-      const match = dir.match(/^(\d+[A-Z]?(?:\.\d+)*)-?(.*)/i);
-      const phaseNumber = match ? match[1] : dir;
-      const phaseName = match && match[2] ? match[2] : null;
+      const { number, name } = extractPhaseNumberAndName(dir); // GSD-02.02: bracket-aware
+      const phaseNumber = number ?? dir;
+      const phaseName = name || null;
       seenPhaseNums.add(phaseNumber.replace(/^0+/, '') || '0');
 
       const phasePath = join(paths.phases, dir);
