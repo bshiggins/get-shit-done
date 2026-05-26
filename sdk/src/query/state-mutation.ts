@@ -30,6 +30,7 @@ import {
   comparePhaseNum,
   normalizePhaseName,
   phaseTokenMatches,
+  extractPhaseNumber,
   planningPaths,
   normalizeMd,
 } from './helpers.js';
@@ -1430,8 +1431,8 @@ export const stateSync: QueryHandler = async (args, projectDir, workstream) => {
     totalDiskPlans += plans;
     totalDiskSummaries += summaries;
 
-    const phaseMatch = dir.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
-    if (phaseMatch && plans > 0 && summaries < plans) {
+    const phaseMatch = extractPhaseNumber(dir); // GSD-02.02: bracket-aware
+    if (phaseMatch !== null && plans > 0 && summaries < plans) {
       highestIncompletePhase = dir;
       highestIncompletePhaseplanCount = plans;
     }

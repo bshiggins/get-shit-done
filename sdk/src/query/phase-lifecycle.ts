@@ -28,6 +28,8 @@ import {
   normalizePhaseName,
   comparePhaseNum,
   phaseTokenMatches,
+  extractPhaseNumber,
+  extractPhaseNumberAndName,
   toPosixPath,
   planningPaths,
 } from './helpers.js';
@@ -1204,8 +1206,8 @@ export const phaseComplete: QueryHandler = async (args, projectDir, workstream) 
     // points at the primary milestone but the phase being completed belongs to a
     // secondary in-flight milestone. (Bug #2676)
     const completedDirInFilter = allDirs.some((d) => {
-      const dm = d.match(/^(\d+[A-Z]?(?:\.\d+)*)-?/i);
-      return dm && comparePhaseNum(dm[1], phaseNum) === 0 && isDirInMilestone(d);
+      const n = extractPhaseNumber(d); // GSD-02.02: bracket-aware
+      return n !== null && comparePhaseNum(n, phaseNum) === 0 && isDirInMilestone(d);
     });
     completedPhaseInPrimaryMilestone = completedDirInFilter;
     const effectiveFilter = completedDirInFilter ? isDirInMilestone : (_d: string) => true;
@@ -1215,11 +1217,11 @@ export const phaseComplete: QueryHandler = async (args, projectDir, workstream) 
       .sort((a, b) => comparePhaseNum(a, b));
 
     for (const dir of dirs) {
-      const dm = dir.match(/^(\d+[A-Z]?(?:\.\d+)*)-?(.*)/i);
-      if (dm) {
-        if (comparePhaseNum(dm[1], phaseNum) > 0) {
-          nextPhaseNum = dm[1];
-          nextPhaseName = dm[2] || null;
+      const { number, name } = extractPhaseNumberAndName(dir); // GSD-02.02: bracket-aware
+      if (number !== null) {
+        if (comparePhaseNum(number, phaseNum) > 0) {
+          nextPhaseNum = number;
+          nextPhaseName = name || null;
           isLastPhase = false;
           break;
         }
