@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { extractFrontmatter } from './frontmatter.js';
-import { planningPaths, sanitizeForDisplay } from './helpers.js';
+import { planningPaths, sanitizeForDisplay, extractPhaseNumber } from './helpers.js';
 import type { QueryHandler } from './utils.js';
 
 function scanDebugSessions(planDir: string): Array<Record<string, unknown>> {
@@ -295,8 +295,7 @@ function scanUatGaps(planDir: string): Array<Record<string, unknown>> {
 
   for (const dir of dirs) {
     const phaseDir = join(phasesDir, dir);
-    const phaseMatch = dir.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
-    const phaseNum = phaseMatch ? phaseMatch[1] : dir;
+    const phaseNum = extractPhaseNumber(dir) ?? dir; // GSD-02.02: bracket-aware
 
     let phaseFiles: string[];
     try {
@@ -351,8 +350,7 @@ function scanVerificationGaps(planDir: string): Array<Record<string, unknown>> {
 
   for (const dir of dirs) {
     const phaseDir = join(phasesDir, dir);
-    const phaseMatch = dir.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
-    const phaseNum = phaseMatch ? phaseMatch[1] : dir;
+    const phaseNum = extractPhaseNumber(dir) ?? dir; // GSD-02.02: bracket-aware
 
     let phaseFiles: string[];
     try {
@@ -404,8 +402,7 @@ function scanContextQuestions(planDir: string): Array<Record<string, unknown>> {
 
   for (const dir of dirs) {
     const phaseDir = join(phasesDir, dir);
-    const phaseMatch = dir.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
-    const phaseNum = phaseMatch ? phaseMatch[1] : dir;
+    const phaseNum = extractPhaseNumber(dir) ?? dir; // GSD-02.02: bracket-aware
 
     let phaseFiles: string[];
     try {

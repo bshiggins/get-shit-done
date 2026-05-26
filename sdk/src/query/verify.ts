@@ -23,6 +23,7 @@ import {
   comparePhaseNum,
   normalizePhaseName,
   phaseTokenMatches,
+  extractPhaseNumber,
   planningPaths,
 } from './helpers.js';
 import type { QueryHandler } from './utils.js';
@@ -155,9 +156,9 @@ export const verifyPhaseCompleteness: QueryHandler = async (args, projectDir, wo
     const match = dirs.find(d => phaseTokenMatches(d, normalized));
     if (match) {
       phaseDir = join(phasesDir, match);
-      // Extract phase number from directory name
-      const numMatch = match.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
-      if (numMatch) phaseNumber = numMatch[1];
+      // Extract phase number from directory name (GSD-02.02: bracket-aware)
+      const num = extractPhaseNumber(match);
+      if (num) phaseNumber = num;
     }
   } catch { /* phases dir doesn't exist */ }
 

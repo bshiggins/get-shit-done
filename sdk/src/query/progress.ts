@@ -18,7 +18,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { GSDError, ErrorClassification } from '../errors.js';
-import { comparePhaseNum, normalizePhaseName, planningPaths, toPosixPath } from './helpers.js';
+import { comparePhaseNum, normalizePhaseName, planningPaths, toPosixPath, extractPhaseNumberAndName } from './helpers.js';
 import { getMilestoneInfo, extractCurrentMilestone, roadmapGetPhase } from './roadmap.js';
 import { getMilestonePhaseFilter } from './state.js';
 import { findPhase } from './phase.js';
@@ -92,9 +92,9 @@ export const progressJson: QueryHandler = async (_args, projectDir, workstream) 
       .sort((a, b) => comparePhaseNum(a, b));
 
     for (const dir of dirs) {
-      const dm = dir.match(/^(\d+(?:\.\d+)*)-?(.*)/);
-      const phaseNum = dm ? dm[1] : dir;
-      const phaseName = dm && dm[2] ? dm[2].replace(/-/g, ' ') : '';
+      const { number, name } = extractPhaseNumberAndName(dir); // GSD-02.02: bracket-aware
+      const phaseNum = number ?? dir;
+      const phaseName = name ? name.replace(/-/g, ' ') : '';
       const phaseFiles = await readdir(join(phasesDir, dir));
       const plans = phaseFiles.filter(f => f.endsWith('-PLAN.md') || f === 'PLAN.md').length;
       const summaries = phaseFiles.filter(f => f.endsWith('-SUMMARY.md') || f === 'SUMMARY.md').length;
@@ -225,9 +225,9 @@ export const statsJson: QueryHandler = async (args, projectDir, workstream) => {
       .sort((a, b) => comparePhaseNum(a, b));
 
     for (const dir of dirs) {
-      const dm = dir.match(/^(\d+[A-Z]?(?:\.\d+)*)-?(.*)/i);
-      const phaseNum = dm ? dm[1] : dir;
-      const phaseName = dm && dm[2] ? dm[2].replace(/-/g, ' ') : '';
+      const { number, name } = extractPhaseNumberAndName(dir);
+      const phaseNum = number ?? dir;
+      const phaseName = name ? name.replace(/-/g, ' ') : '';
       const phaseFiles = readdirSync(join(phasesDir, dir));
       const plans = phaseFiles.filter(f => f.endsWith('-PLAN.md') || f === 'PLAN.md').length;
       const summaries = phaseFiles.filter(f => f.endsWith('-SUMMARY.md') || f === 'SUMMARY.md').length;

@@ -138,6 +138,25 @@ describe('progressJson', () => {
     expect(data.total_plans).toBe(0);
   });
 
+  it('extracts number + name from bracket on-disk dirs (GSD-02.02 read-path sweep)', async () => {
+    // Bracket dir `GSD.02-03-bracket-slug` starts with a letter — the prior
+    // leading-digit regex set number=<full dir> and name=''. Milestone (02) is
+    // in the prefix; number must be the bare phase (03), name the de-slugged tail.
+    await writeFile(join(tmpDir, '.planning', 'ROADMAP.md'), '## v2.0: Bracket Milestone\n');
+    const bracketPhase = join(tmpDir, '.planning', 'phases', 'GSD.02-03-bracket-slug');
+    await mkdir(bracketPhase, { recursive: true });
+    await writeFile(join(bracketPhase, '03-01-PLAN.md'), '');
+
+    const result = await progressJson([], tmpDir);
+    const data = result.data as Record<string, unknown>;
+    const phases = data.phases as Array<Record<string, unknown>>;
+
+    expect(phases.length).toBe(1);
+    expect(phases[0].number).toBe('03');
+    expect(phases[0].name).toBe('bracket slug');
+    expect(phases[0].plans).toBe(1);
+  });
+
   it('sorts phases by comparePhaseNum order', async () => {
     await writeFile(join(tmpDir, '.planning', 'ROADMAP.md'), '## v1.0: Milestone\n');
 

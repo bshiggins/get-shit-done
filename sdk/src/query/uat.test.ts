@@ -74,4 +74,26 @@ describe('auditUat', () => {
     expect(summary.by_category).toEqual({});
     expect(summary.by_phase).toEqual({});
   });
+
+  it('keys results by the bracket phase number, not the raw dir (GSD-02.02 read-path sweep)', async () => {
+    // Bracket dir starts with a letter — the prior leading-digit regex fell back
+    // to phaseNum=<full dir>, mis-keying by_phase on `GSD.02-03-bracket`.
+    const bracketDir = join(tmpDir, '.planning', 'phases', 'GSD.02-03-bracket');
+    await mkdir(bracketDir, { recursive: true });
+    await writeFile(
+      join(bracketDir, '03-HUMAN-UAT.md'),
+      '### 1. Some check\nexpected: it works\nresult: pending\n',
+      'utf-8',
+    );
+
+    const r = await auditUat([], tmpDir);
+    const data = r.data as Record<string, unknown>;
+    const results = data.results as Record<string, unknown>[];
+    const summary = data.summary as Record<string, unknown>;
+
+    expect(results.length).toBe(1);
+    expect(results[0].phase).toBe('03');
+    expect(results[0].phase_dir).toBe('GSD.02-03-bracket');
+    expect((summary.by_phase as Record<string, number>)['03']).toBe(1);
+  });
 });

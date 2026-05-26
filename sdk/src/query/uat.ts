@@ -22,7 +22,7 @@ import { join, relative } from 'node:path';
 
 import { GSDError, ErrorClassification } from '../errors.js';
 import { extractFrontmatter } from './frontmatter.js';
-import { planningPaths, resolvePathUnderProject, sanitizeForDisplay, toPosixPath } from './helpers.js';
+import { planningPaths, resolvePathUnderProject, sanitizeForDisplay, toPosixPath, extractPhaseNumber } from './helpers.js';
 import { getMilestonePhaseFilter } from './state.js';
 import type { QueryHandler } from './utils.js';
 
@@ -297,8 +297,7 @@ export const auditUat: QueryHandler = async (_args, projectDir, workstream) => {
     .sort();
 
   for (const dir of dirs) {
-    const phaseMatch = dir.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
-    const phaseNum = phaseMatch ? phaseMatch[1] : dir;
+    const phaseNum = extractPhaseNumber(dir) ?? dir; // GSD-02.02: bracket-aware
     const phaseDir = join(paths.phases, dir);
     const files = readdirSync(phaseDir);
 
