@@ -83,7 +83,12 @@ export function extractOneLinerFromBody(content: string): string | null {
  * Skips backlog lanes (`999.x`).
  */
 export function scanSequentialMaxPhaseFromMilestone(milestoneContent: string): number {
-  const phasePattern = /(?:^|\n)\s*(?:[-*]\s*(?:\[[x ]\]\s*)?|#{2,4}\s*|\*{1,2}\s*)Phase\s+(\d+)[A-Z]?(?:\.\d+)*:/gi;
+  // GSD-02.02 read-path sweep: bracket-model ROADMAP headings (`### [GSD.02] 01:`)
+  // DROP the literal word "Phase", so the original `Phase\s+`-only label was blind
+  // to them — phase.add on a bracket repo saw no existing phases and re-issued 01.
+  // The label alternation now also accepts the `[XX.MM] ` bracket label (mirrors
+  // collectDecimalSuffixesFromRoadmap's #4 fix below).
+  const phasePattern = /(?:^|\n)\s*(?:[-*]\s*(?:\[[x ]\]\s*)?|#{2,4}\s*|\*{1,2}\s*)(?:Phase\s+|\[[A-Z][A-Z0-9]*\.\d+\]\s+)(\d+)[A-Z]?(?:\.\d+)*:/gi;
   let maxPhase = 0;
   let m: RegExpExecArray | null;
   while ((m = phasePattern.exec(milestoneContent)) !== null) {
@@ -100,7 +105,11 @@ export function scanSequentialMaxPhaseFromMilestone(milestoneContent: string): n
  */
 export function scanSequentialMaxPhaseFromDirs(dirNames: string[]): number {
   let maxPhase = 0;
-  const dirNumPattern = /^(?:[A-Z][A-Z0-9]*-)?(\d+)[A-Z]?(?:\.\d+)*-/i;
+  // GSD-02.02 read-path sweep: prefix alternation accepts legacy `XX-` AND bracket
+  // on-disk `XX.MM-` (the `(?:\.\d+)?` consumes the `.{milestone}` segment) so
+  // `GSD.02-01-slug` matches and contributes its phase `01`; bare/`XX-` forms
+  // unchanged (mirrors collectDecimalSuffixesFromDirNames's #4 fix below).
+  const dirNumPattern = /^(?:[A-Z][A-Z0-9]*(?:\.\d+)?-)?(\d+)[A-Z]?(?:\.\d+)*-/i;
   for (const dirName of dirNames) {
     const match = dirNumPattern.exec(dirName);
     if (!match) continue;

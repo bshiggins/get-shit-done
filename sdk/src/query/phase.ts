@@ -25,6 +25,7 @@ import {
   normalizePhaseName,
   comparePhaseNum,
   phaseTokenMatches,
+  extractPhaseNumberAndName,
   toPosixPath,
   planningPaths,
 } from './helpers.js';
@@ -102,13 +103,14 @@ async function searchPhaseInDir(baseDir: string, relBase: string, normalized: st
     const match = dirs.find(d => phaseTokenMatches(d, normalized));
     if (!match) return null;
 
-    // Extract phase number and name
-    const dirMatch = match.match(/^(?:[A-Z]{1,6}-)(\d+[A-Z]?(?:\.\d+)*)-?(.*)/i)
-      || match.match(/^(\d+[A-Z]?(?:\.\d+)*)-?(.*)/i)
-      || match.match(/^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)-(.+)/i)
-      || [null, match, null];
-    const phaseNumber = dirMatch ? dirMatch[1] : normalized;
-    const phaseName = dirMatch && dirMatch[2] ? dirMatch[2] : null;
+    // Extract phase number and name (GSD-02.02 read-path sweep: bracket-aware —
+    // the prior three-alternative regex was blind to bracket dirs `GSD.02-01-slug`
+    // and fell back to phaseNumber=<full dir>). `match` is already a confirmed
+    // phaseTokenMatches hit, so number is non-null in practice; `?? normalized`
+    // keeps the queried phase as a safe floor.
+    const { number: extractedNumber, name: extractedName } = extractPhaseNumberAndName(match);
+    const phaseNumber = extractedNumber ?? normalized;
+    const phaseName = extractedName || null;
     const phaseDir = join(baseDir, match);
 
     const { plans: unsortedPlans, summaries: unsortedSummaries, hasResearch, hasContext, hasVerification, hasReviews } = await getPhaseFileStats(phaseDir);

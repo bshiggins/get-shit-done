@@ -186,6 +186,24 @@ describe('findPhase', () => {
     expect(data.has_context).toBe(true);
   });
 
+  it('extracts number + name from bracket on-disk dirs (GSD-02.02 read-path sweep)', async () => {
+    // Bracket dir starts with a LETTER — the prior three-alternative regex was
+    // blind to it and set phase_number to the full dir string. The milestone (02)
+    // lives in the prefix; phase_number must be the bare phase (04), name the slug.
+    const phasesDir = join(tmpDir, '.planning', 'phases');
+    const bracketPhase = join(phasesDir, 'GSD.02-04-bracket-aware-extraction');
+    await mkdir(bracketPhase, { recursive: true });
+    await writeFile(join(bracketPhase, '04-01-PLAN.md'), '---\nphase: 04\nplan: 01\n---\nPlan');
+
+    const result = await findPhase(['4'], tmpDir);
+    const data = result.data as Record<string, unknown>;
+
+    expect(data.found).toBe(true);
+    expect(data.phase_number).toBe('04');
+    expect(data.phase_name).toBe('bracket-aware-extraction');
+    expect(data.directory).toBe('.planning/phases/GSD.02-04-bracket-aware-extraction');
+  });
+
   it('computes incomplete plans', async () => {
     const result = await findPhase(['9'], tmpDir);
     const data = result.data as Record<string, unknown>;

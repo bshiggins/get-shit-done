@@ -387,6 +387,41 @@ describe('phaseAdd', () => {
     expect(data.padded).toBe('89');
   });
 
+  it('numbers correctly on a bracket repo (GSD-02.02 proven repro: was re-issuing 01)', async () => {
+    // Repro: `phase.add` on a bracket repo was blind to BOTH the bracket on-disk
+    // dirs (`GSD.02-NN-slug`, start with a letter) AND the bracket ROADMAP
+    // headings (`### [GSD.02] NN:`, drop the word "Phase"), so max-scan returned
+    // 0 and the new phase was re-issued as 01 — colliding with the existing 01.
+    // After the read-path fix both scans see the existing phases → next is 03.
+    // NOTE: the EMITTED dir/heading form is still legacy (`GSD-03-`/`### Phase 3:`)
+    // — that is an emit-path concern, deliberately out of this read-path sweep.
+    const { phaseAdd } = await import('./phase-lifecycle.js');
+    const roadmap = [
+      '# Roadmap',
+      '',
+      '## Current Milestone: v2.0',
+      '',
+      '### [GSD.02] 01: Foundation',
+      '',
+      '### [GSD.02] 02: Bracket Model',
+      '',
+      '---',
+      '*Last updated*',
+      '',
+    ].join('\n');
+    await setupTestProject(tmpDir, {
+      roadmap,
+      config: { model_profile: 'balanced', phase_naming: 'sequential', project_code: 'GSD' },
+      phases: ['GSD.02-01-foundation', 'GSD.02-02-bracket-model'],
+    });
+
+    const result = await phaseAdd(['Sweep'], tmpDir);
+    const data = result.data as Record<string, unknown>;
+
+    expect(data.phase_number).toBe(3);
+    expect(data.padded).toBe('03');
+  });
+
   it('detects max phase from bold inline format (regression #2726)', async () => {
     const { phaseAdd } = await import('./phase-lifecycle.js');
 
@@ -1804,5 +1839,42 @@ describe('collectDecimalSuffixesFromRoadmap — finding #4: bracket headings', (
     const result = collectDecimalSuffixesFromRoadmap('02', roadmap);
     expect(result.has(3)).toBe(true);
     expect(result.has(4)).toBe(true);
+  });
+});
+
+describe('scanSequentialMaxPhaseFromDirs — read-path sweep: bracket-form dirs', () => {
+  it('counts phases in bracket on-disk dirs (was blind → max stayed 0 → phase.add re-issued 01)', async () => {
+    const { scanSequentialMaxPhaseFromDirs } = await import('./phase-lifecycle-policy.js');
+    const dirs = ['GSD.02-01-foundation', 'GSD.02-02-bracket-model', 'GSD.02-03-sweep'];
+    expect(scanSequentialMaxPhaseFromDirs(dirs)).toBe(3);
+  });
+
+  it('uses the phase number, not the milestone (milestone lives in the prefix)', async () => {
+    const { scanSequentialMaxPhaseFromDirs } = await import('./phase-lifecycle-policy.js');
+    // milestone 09 in prefix, phase 02 — must return 2, not 9
+    expect(scanSequentialMaxPhaseFromDirs(['GSD.09-02-slug'])).toBe(2);
+  });
+
+  it('still counts legacy `XX-` and bare forms (no regression)', async () => {
+    const { scanSequentialMaxPhaseFromDirs } = await import('./phase-lifecycle-policy.js');
+    expect(scanSequentialMaxPhaseFromDirs(['CK-02.04.03-slug', '05-bare', 'MYAPP-03-x'])).toBe(5);
+  });
+
+  it('still skips backlog lanes (999.x)', async () => {
+    const { scanSequentialMaxPhaseFromDirs } = await import('./phase-lifecycle-policy.js');
+    expect(scanSequentialMaxPhaseFromDirs(['GSD.02-02-slug', 'GSD.02-999.1-backlog'])).toBe(2);
+  });
+});
+
+describe('scanSequentialMaxPhaseFromMilestone — read-path sweep: bracket headings', () => {
+  it('counts phases in bracket headings that drop the literal "Phase" (### [GSD.02] 03:)', async () => {
+    const { scanSequentialMaxPhaseFromMilestone } = await import('./phase-lifecycle-policy.js');
+    const roadmap = ['### [GSD.02] 01: One', '### [GSD.02] 02: Two', '### [GSD.02] 03: Three'].join('\n');
+    expect(scanSequentialMaxPhaseFromMilestone(roadmap)).toBe(3);
+  });
+
+  it('still counts legacy "Phase N:" headings and bullets (no regression)', async () => {
+    const { scanSequentialMaxPhaseFromMilestone } = await import('./phase-lifecycle-policy.js');
+    expect(scanSequentialMaxPhaseFromMilestone('### Phase 4: Legacy\n- [ ] Phase 5: bullet')).toBe(5);
   });
 });
