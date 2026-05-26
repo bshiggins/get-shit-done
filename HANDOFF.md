@@ -1,25 +1,33 @@
 # HANDOFF — get-shit-done
 
-## ✅ STATUS (2026-05-26): real-repo findings #1–#3 shipped; one release blocker found (next-decimal)
+## ✅ STATUS (2026-05-26 PM): release blocker FIXED (finding #4); upstream confirmed by Tom — PR unblocked
 
-On `feat/milestone-prefixed-phase-ids`, **suite 9489/9489**. Three real-repo migrator findings hardened this session (atomic TDD, each live-validated read-only, repos untouched):
+On `feat/milestone-prefixed-phase-ids`. The `next-decimal` bracket-blindness release blocker is **fixed** (`89225669`, finding #4) — see below. **Upstream confirmed:** Tom Boucher replied 2026-05-22 ("Yes, this is me"; LinkedIn Tom Boucher / SAS Institute), so the migration is verified good-faith and the **PR gate is cleared**. PR work (CHANGELOG rewrite + #39 bracket re-frame, retargeted to redux) is now actionable.
+
+> ⚠️ **Suite caveat:** the prior "9489/9489" was environment-specific. **This checkout has 5 pre-existing failures** unrelated to the convention work — `config-mutation` (configNewProject defaults), `golden-policy` (registry coverage), `golden.integration` (validate.health), `read-only-parity` (stats.json, history.digest). All are git-history/`.planning`-state-sensitive parity tests; **confirmed present on clean HEAD with finding #4 stashed** (zero regression from this change). Worth a separate triage pass; they gate a clean PR suite.
+
+### Real-repo findings #1–#3 (prior, shipped) — atomic TDD, each live-validated read-only, repos untouched:
 
 - **#1 — project_code inference** (`4a6f72bc`): config-unset repos (design-desk) infer project_code via prefix-first cascade (existing `XX-` dir prefix → repo-name initials → git remote → none), written back to config on `--apply`. `resolveProjectCode` + `deriveCodeFrom*` in roadmap-upgrade.cjs.
 - **#2 — dup half-migrated dir collisions** (`adeed386`): two source dirs → one canonical target (design-desk `01-`/`DD-01-`). Most-canonical survivor; collapse strict content-subset twins (reversible staging), REFUSE on divergence. `resolveDirCollisions`.
 - **#3 — sentinel-range dirs** (`3ffb7c87`): `0.x`/`999.x` (TCCC `00.1-blake-…`) migrate into full bracket form `[TCCC.01] 00.1` (milestone attached, token kept so `isSentinelPhaseId` still flags it). **Reverses D-07's dir-naming exemption** (semantics preserved via retained token). Brandon decision.
 
-### 🔴 RELEASE BLOCKER found (advisor verification, not yet fixed)
+### ✅ RELEASE BLOCKER FIXED — `next-decimal` bracket-awareness (`89225669`, finding #4)
 
-**`next-decimal` is blind to bracket-form dirs.** `gsd-sdk query phase.next-decimal N` only finds decimals in bare/legacy dirs (`06.1-foo`), NOT in migrated bracket dirs (`TCCC.02-06.1-foo` → returns `existing:[]`, re-issues `06.1` → collision). Repo-wide (all decimal phases, not just sentinels), pre-existing in the bracket re-foundation — **not** caused by #3. Fix likely in `sdk/src/query/phase-lifecycle.ts` (`computeNextDecimalPhase` / its dir scan) to parse the bracket dir form. **Next session, before PR — this is a true blocker.**
+`next-decimal` was blind to bracket-form dirs/headings, so it re-issued an existing decimal → collision. Two additive fixes in `sdk/src/query/phase-lifecycle-policy.ts` (the collectors `phaseNextDecimal` feeds, NOT `computeNextDecimalPhase` itself, which is a pure consumer):
+- `collectDecimalSuffixesFromDirNames` — prefix alternation now optionally consumes the `.{milestone}` segment (`(?:\.\d+)?`) so `GSD.02-06.1-foo` matches; legacy `GSD-`/`MYAPP01-`/bare forms unchanged (CR-3267 still green).
+- `collectDecimalSuffixesFromRoadmap` — heading regex now also matches bracket headings `[XX.MM] N.M:` (which drop the literal word "Phase").
+
+Verified end-to-end: CLI `query phase.next-decimal 06` on a bracket fixture returns `next:06.4 / existing:[06.1,06.2,06.3]` (was `next:06.1 / existing:[]`). 5 new unit tests + 2 regression guards; `phase-lifecycle.test.ts` 77/77. `phase.next-decimal` golden parity passes.
 
 ### Open items (next session)
-- **next-decimal bracket-awareness** (blocker, above).
 - **DD-04 decision**: design-desk's `DD-04-…` is an un-roadmapped D-20-prefixed dir (no matching ROADMAP entry) → not scheduled. Same LLM-legibility argument as #3. Decide: future-work vs finding #5.
-- **Reference doc stale**: `get-shit-done/references/phase-id-convention.md` doesn't document #1/#2/#3 — it's the contract Tom reviews against. Add a `docs(GSD-02.02)` commit before the PR.
+- **Reference doc stale**: `get-shit-done/references/phase-id-convention.md` doesn't document #1/#2/#3/#4 — it's the contract Tom reviews against. Add a `docs(GSD-02.02)` commit before the PR.
+- **5 pre-existing suite failures** (see STATUS caveat) — triage before a clean PR suite. Not convention-related.
 - **Repo `CLAUDE.md`** still says `--repo gsd-build/get-shit-done` — STALE (see upstream migration below).
 
-### ⚠️ UPSTREAM MIGRATED (2026-05-22) — retarget PRs to the fork
-`gsd-build/get-shit-done` was deprecated by maintainer **Tom Boucher (`trek-e`)** → active fork **`open-gsd/get-shit-done-redux`**. Issue **#3712 → redux #39** (already carries `approved-enhancement`). Verified good-faith migration (real `$GSD` *crypto-token* rug-pull, separate from the dev tool; TÂCHES vanished). Brandon emailed Tom out-of-band (`trekkie@nomorestars.com`) to confirm account-not-compromised; **awaiting reply** before pushing. A bracket-framed re-frame comment for #39 is drafted (in session). The eventual PR + CHANGELOG retarget to **redux**, not gsd-build. Full detail: `~/.claude/projects/-Users-Higgins/memory/projects/gsd-upstream-migration.md`.
+### ✅ UPSTREAM MIGRATED (2026-05-22) — CONFIRMED by Tom; retarget PRs to the fork
+`gsd-build/get-shit-done` was deprecated by maintainer **Tom Boucher (`trek-e`)** → active fork **`open-gsd/get-shit-done-redux`** (the org `GSD-redux` seen in GitHub notifications is the old name; it redirects to `open-gsd`). Issue **#3712 → redux #39** (already carries `approved-enhancement`). Verified good-faith migration (real `$GSD` *crypto-token* rug-pull, separate from the dev tool; TÂCHES vanished). **Tom confirmed account-not-compromised out-of-band** (email 2026-05-22, "Yes, this is me"; LinkedIn Tom Boucher / SAS Institute) — **PR gate cleared.** A bracket-framed re-frame comment for #39 is drafted (note: #39's title still reads the superseded "Milestone-prefixed phase IDs (M-NN convention)" — re-frame to the bracket model before/at PR). The eventual PR + CHANGELOG retarget to **redux**, not gsd-build. Full detail: `~/.claude/projects/-Users-Higgins/memory/projects/gsd-upstream-migration.md`.
 
 ---
 
