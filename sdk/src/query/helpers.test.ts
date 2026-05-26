@@ -12,6 +12,9 @@ import {
   normalizePhaseName,
   comparePhaseNum,
   extractPhaseToken,
+  extractPhaseNumber,
+  extractPhaseNumberAndName,
+  roadmapHeadingPhaseRe,
   phaseTokenMatches,
   toPosixPath,
   stateExtractField,
@@ -123,6 +126,70 @@ describe('extractPhaseToken', () => {
 
   it('extracts decimal token', () => {
     expect(extractPhaseToken('999.6-name')).toBe('999.6');
+  });
+});
+
+// ─── extractPhaseNumber (bracket-aware read-path sweep) ──────────────────────
+
+describe('extractPhaseNumber', () => {
+  it('strips bracket on-disk project.milestone prefix → bare phase number', () => {
+    expect(extractPhaseNumber('GSD.02-01-slug')).toBe('01');
+  });
+
+  it('strips legacy project-code prefix and keeps the dotted phase path', () => {
+    expect(extractPhaseNumber('CK-02.04.03-slug')).toBe('02.04.03');
+  });
+
+  it('handles plain numeric dirs', () => {
+    expect(extractPhaseNumber('01-foundation')).toBe('01');
+    expect(extractPhaseNumber('999.6-backlog')).toBe('999.6');
+    expect(extractPhaseNumber('12A-name')).toBe('12A');
+  });
+
+  it('returns null for non-numeric custom IDs (preserves the `?? dir` fallback)', () => {
+    expect(extractPhaseNumber('AUTH-FLOW-name')).toBeNull();
+  });
+});
+
+// ─── extractPhaseNumberAndName (bracket-aware, with name capture) ────────────
+
+describe('extractPhaseNumberAndName', () => {
+  it('splits a bracket on-disk dir into number + slug', () => {
+    expect(extractPhaseNumberAndName('GSD.02-01-my-slug')).toEqual({ number: '01', name: 'my-slug' });
+  });
+
+  it('splits a legacy project-code dotted dir', () => {
+    expect(extractPhaseNumberAndName('CK-02.04.03-slug')).toEqual({ number: '02.04.03', name: 'slug' });
+  });
+
+  it('splits a plain numeric dir', () => {
+    expect(extractPhaseNumberAndName('05-onboarding')).toEqual({ number: '05', name: 'onboarding' });
+  });
+
+  it('falls back to non-numeric custom ID handling', () => {
+    expect(extractPhaseNumberAndName('AUTH-FLOW-name')).toEqual({ number: 'AUTH-FLOW', name: 'name' });
+  });
+
+  it('returns empty name when there is no trailing slug', () => {
+    expect(extractPhaseNumberAndName('07')).toEqual({ number: '07', name: '' });
+  });
+});
+
+// ─── roadmapHeadingPhaseRe (bracket-aware heading scan) ──────────────────────
+
+describe('roadmapHeadingPhaseRe', () => {
+  it('matches legacy `### Phase N:` headings', () => {
+    const m = [...'### Phase 5: Foo'.matchAll(roadmapHeadingPhaseRe())];
+    expect(m.map(x => x[1])).toEqual(['5']);
+  });
+
+  it('matches bracket `### [XX.MM] N:` headings (no literal "Phase")', () => {
+    const m = [...'### [GSD.02] 03: Bar'.matchAll(roadmapHeadingPhaseRe())];
+    expect(m.map(x => x[1])).toEqual(['03']);
+  });
+
+  it('returns a fresh regex each call (no shared lastIndex state)', () => {
+    expect(roadmapHeadingPhaseRe()).not.toBe(roadmapHeadingPhaseRe());
   });
 });
 

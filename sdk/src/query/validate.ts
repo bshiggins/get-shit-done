@@ -22,7 +22,7 @@ import { homedir } from 'node:os';
 import { MODEL_PROFILES } from './config-query.js';
 import { GSDError, ErrorClassification } from '../errors.js';
 import { extractFrontmatter, parseMustHavesBlock } from './frontmatter.js';
-import { escapeRegex, normalizePhaseName, planningPaths, resolvePathUnderProject } from './helpers.js';
+import { escapeRegex, normalizePhaseName, planningPaths, resolvePathUnderProject, PHASE_DIR_TOKEN_RE, roadmapHeadingPhaseRe } from './helpers.js';
 import type { QueryHandler } from './utils.js';
 import { resolveBundledAgentsDir } from '../sdk-package-compatibility.js';
 
@@ -182,24 +182,10 @@ export const verifyKeyLinks: QueryHandler = async (args, projectDir) => {
   };
 };
 
-// ─── Bracket-aware phase extractors (GSD-02.02 finding #5) ───────────────────
-// The ROADMAP↔disk consistency checks must parse BOTH legacy and bracket forms:
-//   - dirs: `01-slug`, `CK-01-slug`, AND bracket `CK.02-01-slug` / `CK.02-01.3-slug`
-//   - headings: `## Phase 1:` AND bracket `### [CK.02] 01:`
-// Pre-fix these used `/^(\d+/` (leading-digit only) and `/Phase\s+/` (literal
-// word), so bracket forms — which start with a letter and drop "Phase" — were
-// invisible, silently disabling the drift backstop on every migrated repo (the
-// check passed vacuously because BOTH phase sets came back empty). Same bug
-// class as the #4 next-decimal blocker. DRY'd here so the pattern can't re-drift
-// across the (previously copy-pasted) call sites in validateConsistency/Health.
-
-/** Phase token from a dir name, tolerating optional `XX-`/`XX.MM-` (bracket) prefix. */
-const PHASE_DIR_TOKEN_RE = /^(?:[A-Z][A-Z0-9]*(?:\.\d+)?-)?(\d+[A-Z]?(?:\.\d+)*)/i;
-
-/** Fresh `/g` regex matching legacy `Phase N` AND bracket `[XX.MM] N` headings (colon-optional). */
-function roadmapHeadingPhaseRe(): RegExp {
-  return /#{2,4}\s*(?:Phase\s+|\[[A-Z][A-Z0-9]*\.\d+\]\s+)(\d+[A-Z]?(?:\.\d+)*)/gi;
-}
+// Bracket-aware phase extractors (GSD-02.02 finding #5) now live in helpers.ts
+// (PHASE_DIR_TOKEN_RE + roadmapHeadingPhaseRe) and are imported above — the
+// read-path sweep centralized them so the prefix-alternation can't re-drift
+// across the ~12 dir-scanner call sites that all shared the bug class.
 
 // ─── validateConsistency ─────────────────────────────────────────────────
 

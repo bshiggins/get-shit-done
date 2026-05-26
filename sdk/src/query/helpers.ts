@@ -566,6 +566,70 @@ export function extractPhaseToken(dirName: string): string {
   return dirName;
 }
 
+// ─── bracket-aware phase-number extractors (GSD-02.02 read-path sweep) ───────
+//
+// Centralized replacement for the leading-digit-only `/^(\d+[A-Z]?(?:\.\d+)*)/`
+// pattern that was copy-pasted across ~12 dir-scanners (verify/progress/audit/
+// uat/init/state-mutation/phase-lifecycle/phase). Every copy was blind to
+// bracket on-disk dirs (`GSD.02-01-slug`) — which start with a LETTER, so a
+// leading-digit anchor never matched and the scanner silently fell back to the
+// raw dir string. Findings #4 (next-decimal) and #5 (validate) fixed the first
+// two sites with this same prefix-alternation; these exports DRY it so the
+// pattern can't re-drift across the remaining sites.
+//
+// Group 1 strips an optional project-code prefix in EITHER legacy (`XX-`) or
+// bracket (`XX.MM-`) form, leaving the bare phase number/path (the milestone,
+// when present, lives in the prefix and is intentionally dropped):
+//   - `GSD.02-01-slug`   → `01`         (bracket: milestone `02` in prefix)
+//   - `CK-02.04.03-slug` → `02.04.03`   (legacy dot form, project_code stripped)
+//   - `01-foundation`    → `01`
+//   - `999.6-name`       → `999.6`
+//
+// ASSUMPTION (verified across all live repos at sweep time): no plain,
+// project-code-LESS D-20 one-hyphen dirs (`02-01-slug`) exist on disk. For
+// such a dir group 1 would capture only `02`; use `extractPhaseToken` (which
+// distinguishes the D-20 case) if that form ever returns to disk.
+
+/** Phase token from a dir name, tolerating an optional `XX-`/`XX.MM-` (bracket) prefix. */
+export const PHASE_DIR_TOKEN_RE = /^(?:[A-Z][A-Z0-9]*(?:\.\d+)?-)?(\d+[A-Z]?(?:\.\d+)*)/i;
+
+/** Fresh `/g` regex matching legacy `## Phase N` AND bracket `### [XX.MM] N` headings. */
+export function roadmapHeadingPhaseRe(): RegExp {
+  return /#{2,4}\s*(?:Phase\s+|\[[A-Z][A-Z0-9]*\.\d+\]\s+)(\d+[A-Z]?(?:\.\d+)*)/gi;
+}
+
+/**
+ * Bracket-aware phase number from a dir name, or `null` when none matches.
+ *
+ * Drop-in replacement for the `dir.match(/^(\d+[A-Z]?(?:\.\d+)*)/i)` idiom:
+ * callers that fell back to the raw dir on no-match keep that with
+ * `extractPhaseNumber(dir) ?? dir`. Non-numeric custom IDs (`PROJ-42`) return
+ * `null` (same as the old leading-digit regex), preserving the `?? dir` path.
+ */
+export function extractPhaseNumber(dirName: string): string | null {
+  const m = PHASE_DIR_TOKEN_RE.exec(dirName);
+  return m ? m[1]! : null;
+}
+
+/**
+ * Bracket-aware phase number AND trailing name/slug from a dir name.
+ *
+ * Replaces the two-group `dir.match(/^...(\d+...)-?(.*)/i)` idiom used where a
+ * caller needs both the number and the human name (phase.add/progress/insert).
+ *   - `GSD.02-01-my-slug` → { number: '01', name: 'my-slug' }
+ *   - `CK-02.04.03-slug`  → { number: '02.04.03', name: 'slug' }
+ *   - `AUTH-FLOW-name`     → { number: 'AUTH-FLOW', name: 'name' } (custom ID)
+ *   - no leading number    → { number: null, name: '' }
+ */
+export function extractPhaseNumberAndName(dirName: string): { number: string | null; name: string } {
+  const numeric = dirName.match(/^(?:[A-Z][A-Z0-9]*(?:\.\d+)?-)?(\d+[A-Z]?(?:\.\d+)*)-?(.*)$/i);
+  if (numeric) return { number: numeric[1]!, name: numeric[2] ?? '' };
+  // Non-numeric custom IDs (mirrors the legacy third alternative in phase.ts).
+  const custom = dirName.match(/^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)-(.+)$/i);
+  if (custom) return { number: custom[1]!, name: custom[2]! };
+  return { number: null, name: '' };
+}
+
 // ─── parsePhaseSegments ─────────────────────────────────────────────────────
 
 /**
