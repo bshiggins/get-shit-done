@@ -412,9 +412,33 @@ function buildBracketBullet(rawLine, oldPhaseId, projectCode, milestonePadded, p
 // phase ID has no dot, the section milestone drives the milestone portion of the result.
 // If sectionMilestoneVersion is absent, the bare integer is its own milestone (preserves
 // existing behavior for ROADMAPs without section markers).
+// Strip leading zeros from a phase token's top integer for comparison
+// ('00.1' → '0.1', '999.1' → '999.1'). Used for sentinel dir matching.
+function _normSentinelId(id) {
+  const parts = String(id).split('.');
+  parts[0] = parts[0].replace(/^0+(?=\d)/, '');
+  return parts.join('.');
+}
+
 function migrateRoadmapPhaseId(phaseId, sectionMilestoneVersion) {
   if (!isValidPhaseId(phaseId)) return null;
-  if (isSentinelPhaseId(phaseId)) return null;
+  // Finding #3 (Brandon, reverses D-07's dir-naming exemption): sentinel-range
+  // phases (0.x pre-work, 999.x backlog) migrate into the FULL bracket convention
+  // with the milestone attached (section, else default 01), keeping the sentinel
+  // token AS the phase token. The token still starts with 0/999, so
+  // isSentinelPhaseId continues to flag it — only the dir naming becomes
+  // convention-compliant; the insertion/backlog semantics are unchanged.
+  if (isSentinelPhaseId(phaseId)) {
+    let milestonePadded = '01';
+    if (sectionMilestoneVersion) {
+      const sectionMajor = sectionMilestoneVersion.match(/^(\d+)/)?.[1];
+      if (sectionMajor) milestonePadded = sectionMajor.padStart(2, '0');
+    }
+    const parts = phaseId.split('.');
+    const topPadded = parts[0].padStart(2, '0');
+    const phaseToken = parts.length > 1 ? `${topPadded}.${parts.slice(1).join('.')}` : topPadded;
+    return { milestonePadded, phaseToken, sentinel: true };
+  }
 
   // Already has a hyphen (D-20 one-hyphen OR bracket phase token) → "old canonical" during migration
   // Return null only if this is already in bracket heading form — but we can't detect that here.
@@ -1164,6 +1188,7 @@ function computeMigrationPlan(cwd) {
         newPhaseId: phaseToken,
         milestonePadded,
         isBoldBullet: h.isBoldBullet,
+        sentinel: result.sentinel || false, // finding #3: sentinel-range entry
       });
     }
   }
@@ -1218,6 +1243,45 @@ function computeMigrationPlan(cwd) {
         if (!fs.existsSync(refPath)) continue;
         const content = fs.readFileSync(refPath, 'utf8');
         if (content.includes(dirName)) {
+          crossRefRewrites.push({ file: refFile, oldRef: dirName, newRef: newDirName });
+        }
+      }
+    }
+  }
+
+  // ─── Finding #3: sentinel-range dir matching (0.x / 999.x) ─────────────
+  // The bare-integer matcher above skips decimals and detectPaddingDrift skips
+  // sentinels, so sentinel dirs need their own roadmap-driven match. Both bare
+  // (`00.1-slug`) and prefixed (`GSD-999.1-slug`) source forms migrate to full
+  // bracket form `{project}.{milestone}-{token}-{slug}` with the sentinel token
+  // preserved. Idempotent: already-bracket dirs are skipped.
+  for (const edit of roadmapEdits) {
+    if (!edit.sentinel) continue;
+    for (const dirName of dirs) {
+      if (scheduledDirs.has(dirName)) continue;
+      if (/^[A-Z]{1,6}\.\d/.test(dirName)) continue; // already bracket form
+      const parsed = parsePhaseDirName(dirName);
+      if (!parsed) continue;
+      if (_normSentinelId(parsed.phaseId) !== _normSentinelId(edit.oldPhaseId)) continue;
+
+      const effectiveCode = parsed.projectCode || projectCode;
+      const newDirName = buildBracketDirName(effectiveCode, edit.milestonePadded, edit.newPhaseId, parsed.slug);
+      if (dirName === newDirName) continue;
+      dirsToRename.push({ from: dirName, to: newDirName });
+      scheduledDirs.add(dirName);
+
+      // Internal files already carry the canonical token prefix (`00.1-…`);
+      // normalize is a no-op when already canonical (gap #7).
+      const phaseDirAbs = path.join(cwd, '.planning', 'phases', dirName);
+      const fileRenames = computeInternalFileRenames(
+        phaseDirAbs, dirName, parsed.phaseId, edit.newPhaseId, effectiveCode, true
+      );
+      for (const fr of fileRenames) internalFileRenames.push(fr);
+
+      for (const refFile of ['STATE.md', 'PROJECT.md']) {
+        const refPath = path.join(cwd, '.planning', refFile);
+        if (!fs.existsSync(refPath)) continue;
+        if (fs.readFileSync(refPath, 'utf8').includes(dirName)) {
           crossRefRewrites.push({ file: refFile, oldRef: dirName, newRef: newDirName });
         }
       }

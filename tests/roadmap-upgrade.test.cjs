@@ -203,7 +203,11 @@ describe('roadmap upgrade --convention bracket', () => {
     assert.notEqual(cfg.phase_id_convention, 'bracket');
   });
 
-  test('sentinel skipped: Phase 999.1 backlog entries are not renamed (D-07)', () => {
+  test('sentinel migrates into bracket form with token preserved (finding #3 reverses D-07 dir exemption)', () => {
+    // D-07 originally EXEMPTED sentinels from rename. Finding #3 (Brandon) reverses
+    // the *dir-naming* exemption: sentinels now migrate to full bracket form with
+    // the milestone attached, keeping the 0.x/999.x token so they remain detectable
+    // as sentinels. (Insertion/backlog semantics unchanged — only the dir name.)
     writeRoadmap(tmpDir,
       '# Roadmap\n\n### Phase 2: Foo\n\n### Phase 999.1: Backlog\n'
     );
@@ -217,16 +221,15 @@ describe('roadmap upgrade --convention bracket', () => {
     const json = parseJson(result);
     assert.equal(json.success, true);
 
-    // bracket: non-sentinel renamed to bracket form; sentinel left alone.
-    // No section → milestone 01, integer is the phase: Phase 2 → GSD.01-02-foo.
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.01-02-foo')), 'non-sentinel should migrate to GSD.01-02-foo (bracket form)');
-    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-999.1-backlog')), 'sentinel phase dir should NOT be renamed');
+    // Non-sentinel: Phase 2 → GSD.01-02-foo (no section → milestone 01).
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.01-02-foo')), 'non-sentinel migrates to GSD.01-02-foo');
+    // Sentinel: now migrates too — milestone 01 attached, token 999.1 preserved.
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD.01-999.1-backlog')), 'sentinel migrates to GSD.01-999.1-backlog (token kept)');
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', 'phases', 'GSD-999.1-backlog')), 'old sentinel dir form gone');
 
-    // ROADMAP heading for sentinel unchanged; non-sentinel gets bracket form
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
-    assert.match(roadmap, /### Phase 999\.1: Backlog/);
-    // bracket heading has no "Phase" keyword; bare Phase 2 → [GSD.01] 02
     assert.match(roadmap, /### \[GSD\.01\] 02: Foo/);
+    assert.match(roadmap, /### \[GSD\.01\] 999\.1: Backlog/, 'sentinel heading also migrates to bracket form');
   });
 
   test('deep-decomp: Phase 2.4.3 migrates to bracket form [TEST.02] 02-04.03', () => {
@@ -1885,5 +1888,91 @@ describe('roadmap upgrade — duplicate dir collisions (finding #2)', () => {
     assert.ok(fs.existsSync(phasePath('01-foo')), 'staged twin 01-foo restored after rollback');
     assert.ok(fs.existsSync(path.join(phasePath('01-foo'), 'shared.md')), 'twin contents intact');
     assert.ok(fs.existsSync(phasePath('DD-01-foo')), 'survivor source restored after rollback');
+  });
+});
+
+// ─── Finding #3: sentinel-range phase dirs (0.x pre-work, 999.x backlog) ──────
+//
+// GSD reserves phase top-integers 0 and 999 as sentinels (0.x = urgent pre-work
+// inserted before Phase 1; 999.x = backlog). The migrator previously DROPPED
+// them entirely (migrateRoadmapPhaseId returned null), leaving e.g. TCCC's
+// `00.1-blake-server-…` dir as a convention orphan. Decision (Brandon): migrate
+// sentinels into the FULL bracket convention with the milestone attached
+// (section, else default 01), keeping the sentinel token as the phase token:
+//   `00.1-slug`  → `TCCC.01-00.1-slug`   heading `[TCCC.01] 00.1: …`
+// The token stays `00.1` so isSentinelPhaseId still flags it as pre-work, and
+// the dir now follows the convention (LLM/tooling-legible).
+describe('roadmap upgrade — sentinel-range phase dirs (finding #3)', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  function mkPhaseDirWithFiles(dirName, files) {
+    const dir = path.join(tmpDir, '.planning', 'phases', dirName);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const [name, content] of Object.entries(files)) {
+      fs.writeFileSync(path.join(dir, name), content);
+    }
+    return dir;
+  }
+  const phasePath = (name) => path.join(tmpDir, '.planning', 'phases', name);
+
+  test('0.x pre-work: migrates to [PROJECT.01] token, milestone attached, token preserved', () => {
+    // TCCC shape: no `## vN.M` section → milestone defaults to 01.
+    writeRoadmap(tmpDir, '# Roadmap\n\n## Phases\n\n### Phase 0.1: Blake Server Access\n\n### Phase 1: Signage\n');
+    writeConfig(tmpDir, { project_code: 'TCCC' });
+    // Internal files already carry the canonical token prefix (00.1-…) — must be preserved, not corrupted.
+    mkPhaseDirWithFiles('00.1-blake-server-access', { '00.1-01-PLAN.md': 'plan', '00.1-CONTEXT.md': 'ctx' });
+    gitCommit(tmpDir, 'fixture: 0.x sentinel pre-work dir');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
+    assert.equal(parseJson(result).success, true);
+
+    // Dir now follows the full convention, milestone 01, sentinel token intact.
+    assert.ok(fs.existsSync(phasePath('TCCC.01-00.1-blake-server-access')), '00.1 dir → TCCC.01-00.1-… (milestone attached, token kept)');
+    assert.ok(!fs.existsSync(phasePath('00.1-blake-server-access')), 'bare sentinel dir gone');
+    // Internal files preserved verbatim (already canonical token form).
+    assert.ok(fs.existsSync(path.join(phasePath('TCCC.01-00.1-blake-server-access'), '00.1-01-PLAN.md')), 'plan file preserved');
+    assert.ok(fs.existsSync(path.join(phasePath('TCCC.01-00.1-blake-server-access'), '00.1-CONTEXT.md')), 'context file preserved');
+
+    // ROADMAP heading rewritten to bracket form WITH the sentinel token.
+    const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+    assert.match(roadmap, /### \[TCCC\.01\] 00\.1: Blake Server Access/);
+    // The sentinel token still parses as a sentinel (pre-work detection survives).
+    const { parsePhaseDirName, isSentinelPhaseId } = require('../get-shit-done/bin/lib/roadmap-upgrade.cjs');
+    const sentinelHelper = require('../get-shit-done/bin/lib/helpers.generated.cjs').isSentinelPhaseId;
+    const parsed = parsePhaseDirName('TCCC.01-00.1-blake-server-access');
+    assert.equal(sentinelHelper(parsed.phaseToken), true, 'migrated token still detected as sentinel');
+  });
+
+  test('idempotent: re-running on a migrated sentinel dir is a no-op', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n## Phases\n\n### [TCCC.01] 00.1: Blake Server Access\n');
+    writeConfig(tmpDir, { project_code: 'TCCC', phase_id_convention: 'bracket' });
+    mkPhaseDirWithFiles('TCCC.01-00.1-blake-server-access', { '00.1-01-PLAN.md': 'plan' });
+    gitCommit(tmpDir, 'fixture: already-migrated sentinel');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
+    const json = parseJson(result);
+    assert.equal(json.alreadyMigrated, true, 're-run on migrated sentinel must be a no-op');
+    assert.ok(fs.existsSync(phasePath('TCCC.01-00.1-blake-server-access')), 'dir unchanged');
+  });
+
+  test('999.x backlog under a section: milestone derives from the section, token preserved', () => {
+    writeRoadmap(tmpDir, '# Roadmap\n\n## v2.0\n\n### Phase 999.1: Backlog Item\n');
+    writeConfig(tmpDir, { project_code: 'CK' });
+    mkPhaseDirWithFiles('999.1-backlog-item', { '999.1-01-PLAN.md': 'plan' });
+    gitCommit(tmpDir, 'fixture: 999.x sentinel backlog dir under v2.0');
+
+    const result = runUpgrade(tmpDir, '--apply');
+    assert.ok(result.success, `gsd-tools failed: ${result.error || result.output}`);
+    assert.equal(parseJson(result).success, true);
+
+    // Section `## v2.0` → milestone 02; sentinel token 999.1 preserved.
+    assert.ok(fs.existsSync(phasePath('CK.02-999.1-backlog-item')), '999.1 dir → CK.02-999.1-… (section milestone, token kept)');
+    assert.ok(!fs.existsSync(phasePath('999.1-backlog-item')), 'bare sentinel backlog dir gone');
+    const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
+    assert.match(roadmap, /### \[CK\.02\] 999\.1: Backlog Item/);
   });
 });
