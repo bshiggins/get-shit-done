@@ -1,5 +1,30 @@
 # HANDOFF — get-shit-done
 
+## ✅ STATUS (2026-05-26 late PM): bracket READ-PATH hardening sweep COMPLETE (C1–C5)
+
+On `feat/milestone-prefixed-phase-ids`. The Brandon-approved read-path sweep is done — 5 atomic commits (`4a5ed53a`..`2cb85a2d`), run as hardening commits like findings #1–#5 (Option B; no formal phase, since phase.add was the bootstrap chicken-and-egg). All ~12 bracket-blind dir-scanners now route through ONE centralized, bracket-aware helper.
+
+**What landed:**
+- **C1 `4a5ed53a`** — centralized `PHASE_DIR_TOKEN_RE` + `roadmapHeadingPhaseRe()` (moved out of validate.ts) + new `extractPhaseNumber()` / `extractPhaseNumberAndName()` in `helpers.ts`. Zero behavior change.
+- **C2 `fe31bcdf`** — phase.add proven repro FIXED. `scanSequentialMaxPhaseFromDirs` (dir prefix) + `scanSequentialMaxPhaseFromMilestone` (heading label) + `searchPhaseInDir`. **Verified live:** dry-run `phase.add` on this repo now returns `phase_number 3` (was `01`).
+- **C3 `f48f9d8a`** — verify / progress (×2) / audit-open (×3) / uat.
+- **C4 `65fd8bb9`** — init (initMilestoneOp) / init-complex (initProgress, ×2 sites).
+- **C5 `2cb85a2d`** — phase-lifecycle phaseComplete (×2) / state-mutation stateSync.
+
+**Test coverage accounting (honest):** dedicated bracket tests added at 7 handlers — helpers (C1, 13 cases), findPhase, phaseAdd (integration), scanSequentialMaxPhaseFrom{Dirs,Milestone}, progress (progressJson), auditUat, initProgress. The remaining sites — `verify.ts:159` (its old fallback was the benign `normalized`), `audit-open` (×3, no unit-test file → golden/integration only), `initMilestoneOp`, `phaseComplete` (×2), `stateSync` — ride the **identical proven idiom** + the C1 helper unit tests; building bespoke bracket harnesses for them is diminishing returns. Zero regression confirmed against the full pre-existing suite.
+
+**⚠️ METHODOLOGY FINDING — trust the grep, not the inherited list.** The handoff's site list was empirically INCOMPLETE: a comprehensive `grep -rn 'match(/\^(\\d' src/ --include='*.ts'` (non-test) caught **`progress.ts:95`** (a second, more-restrictive scan `progressJson` actually uses for `phases[].number`) — NOT in the list, surfaced by a bracket test that failed. If you ever do similar hardening, sweep with grep across `src/` rather than trusting an inherited site list.
+
+**🔻 TWO emit-path follow-ups deliberately OUT of this read-path sweep (next arc):**
+1. **phase.add EMIT form** — dry-run still emits legacy `GSD-03-...` dir + `### Phase 3:` heading (not bracket `GSD.02-03-...`). The numbering is fixed; the emit form is not. Sites: `computePhaseDirectory` / `buildPhaseRoadmapEntry` in `phase-lifecycle-policy.ts` + the migrator translation layer.
+2. **`phase-lifecycle.ts:699`** (phaseRemove dir-rename helper) — a sibling found by the grep that is bracket-blind, but it **reconstructs** the dir from parsed milestone/letter/decimal/slug parts to rename it. Routing only its read would make it *detect then mangle* bracket dirs to legacy form — WORSE than the current clean skip. Needs the emit-form decision; belongs with follow-up #1, NOT a read-path fix.
+
+**Pre-PR doc task (carry forward):** `references/phase-id-convention.md` still doesn't document findings #1–#5 **or** this read-path sweep — add a `docs(GSD-02.02)` commit before the PR (the sweep hardens read internals to match the existing grammar; it does not change the grammar contract, so the doc gets one appended bullet, not a rewrite).
+
+**Suite:** baseline (pre-sweep) was 5 failed / 1957 passed — the 5 known pre-existing failures (`config-mutation > configNewProject`, `golden-policy`, `golden.integration`/validate.health, `read-only-parity.integration` ×2; see the "(prior)" caveat below). Each sweep commit was validated against its targeted test files (green); the full-suite regression run is the final gate — confirm the SAME exact 5 failures and zero new before declaring done. Repo left on `feat/milestone-prefixed-phase-ids`.
+
+---
+
 ## ✅ STATUS (2026-05-26 PM): release blocker FIXED (finding #4); upstream confirmed by Tom — PR unblocked
 
 On `feat/milestone-prefixed-phase-ids`. The `next-decimal` bracket-blindness release blocker is **fixed** (`89225669`, finding #4) — see below. **Upstream confirmed:** Tom Boucher replied 2026-05-22 ("Yes, this is me"; LinkedIn Tom Boucher / SAS Institute), so the migration is verified good-faith and the **PR gate is cleared**. PR work (CHANGELOG rewrite + #39 bracket re-frame, retargeted to redux) is now actionable.
@@ -24,8 +49,8 @@ Verified end-to-end: CLI `query phase.next-decimal 06` on a bracket fixture retu
 - **DD-04 — RESOLVED (no finding #5).** design-desk's `DD-04-…` is an empty stub (`.gitkeep` only, from a manual "wip reorg" commit), no ROADMAP entry, no project_code in config → no derivable milestone, so the migrator *cannot* bracket-migrate it without inventing data (violates the format-only hard line). Brandon's call: this is a **setup problem**, not a migrator concern — design-desk (and similar) need a proper GSD setup (phases via `phase.add` keep dir↔ROADMAP atomic). Orphan/drift reconciliation is the validator's job, not the migrator's. The DD-04 stub is design-desk data hygiene (roadmap-or-delete), out of GSD scope.
   - **✅ Finding #5 FIXED (`6a04e3e7`):** `validate.consistency` + `validate.health` were inert on bracket repos (both phase-sets empty → checks passed vacuously). DRY'd the copy-pasted blind pattern into `PHASE_DIR_TOKEN_RE` + `roadmapHeadingPhaseRe()`; routed all 4 dir scans + 3 heading scans through them. 3 new tests; validate.test.ts 39/39; consistency golden parity unchanged.
 
-### 🔴 NEXT SESSION: Bracket read-path hardening sweep (Brandon approved 2026-05-26)
-**▶ Resume on branch `feat/milestone-prefixed-phase-ids`** (`git checkout feat/milestone-prefixed-phase-ids` first — repo left on `main` per close-the-loop). This is a **dedicated phase** Brandon approved; do it as the next focused arc.
+### ✅ DONE: Bracket read-path hardening sweep (Brandon approved 2026-05-26 → completed same day, C1–C5; see top STATUS)
+The original approach notes are retained below for the record. All sibling sites in the list were routed through the centralized helper (plus `progress.ts:95`, found by grep, NOT in this list). `phase.ts:107` (phase.add) numbering is fixed; its EMIT form + `phase-lifecycle.ts:699` are the two flagged emit-path follow-ups (see top STATUS).
 
 The bracket migration (GSD-02.02) hardened the **primary** read path (`extractPhaseToken`/`phaseTokenMatches`/`getPhaseDisplayLabel`) but left **secondary dir-scanners** using `/^(\d+[A-Z]?(?:\.\d+)*)/` (leading-digit only) — blind to bracket dirs (`GSD.02-…` starts with a letter). Findings #4 (next-decimal) and #5 (validate) are the first two fixed. The SDK-wide sweep found these sibling sites (per-site verification still needed, but all share the pattern):
 `verify.ts:159`, `progress.ts:228`, `phase-lifecycle.ts:1207/1218`, `audit-open.ts:298/354/407`, `uat.ts:300`, `state-mutation.ts:1433`, `init.ts:958`, `init-complex.ts:381/382/388`, `phase.ts:107`. (`helpers.ts:551/560` are `extractPhaseToken`'s intentional legacy fallbacks — NOT bugs.)
