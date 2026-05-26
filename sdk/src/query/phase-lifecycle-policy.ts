@@ -157,7 +157,10 @@ export function buildPhaseRoadmapEntry(
 
 export function collectDecimalSuffixesFromDirNames(basePhase: string, dirNames: string[]): Set<number> {
   const decimalSet = new Set<number>();
-  const decimalPattern = new RegExp(`^(?:[A-Z][A-Z0-9]*-)?${escapeRegex(basePhase)}\\.(\\d+)`, 'i');
+  // Prefix alternation accepts legacy `XX-` AND bracket on-disk `XX.MM-`
+  // (GSD-02.02): the `(?:\.\d+)?` optionally consumes the `.{milestone}`
+  // segment so `GSD.02-06.1-foo` matches without regressing `GSD-`/bare forms.
+  const decimalPattern = new RegExp(`^(?:[A-Z][A-Z0-9]*(?:\\.\\d+)?-)?${escapeRegex(basePhase)}\\.(\\d+)`, 'i');
   for (const dir of dirNames) {
     const match = dir.match(decimalPattern);
     if (match) decimalSet.add(parseInt(match[1], 10));
@@ -167,8 +170,10 @@ export function collectDecimalSuffixesFromDirNames(basePhase: string, dirNames: 
 
 export function collectDecimalSuffixesFromRoadmap(basePhase: string, roadmapContent: string): Set<number> {
   const decimalSet = new Set<number>();
+  // Heading alternation accepts legacy `Phase N.M:` AND bracket-model
+  // `[XX.MM] N.M:` headings (GSD-02.02), which drop the literal word "Phase".
   const phasePattern = new RegExp(
-    `#{2,4}\\s*Phase\\s+0*${escapeRegex(basePhase)}\\.(\\d+)\\s*:`,
+    `#{2,4}\\s*(?:Phase\\s+|\\[[A-Z][A-Z0-9]*\\.\\d+\\]\\s+)0*${escapeRegex(basePhase)}\\.(\\d+)\\s*:`,
     'gi',
   );
   let match: RegExpExecArray | null;

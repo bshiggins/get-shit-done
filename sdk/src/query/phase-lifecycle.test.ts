@@ -1748,3 +1748,61 @@ describe('collectDecimalSuffixesFromDirNames — CR-3267 finding 3: alphanumeric
     expect(result.has(2)).toBe(true);
   });
 });
+
+// ─── GSD-02.02 finding #4: next-decimal blind to bracket-form dirs/headings ──
+// Release blocker. The bracket on-disk prefix `{PROJECT}.{MM}-` (e.g. `GSD.02-`)
+// broke BOTH decimal collectors, so `next-decimal` re-issued an existing decimal
+// → dir collision. Dir scan: prefix regex rejected the `.MM` segment. Roadmap
+// scan: required the literal word `Phase`, but bracket headings drop it
+// (`### [GSD.02] 02.01:`). Fix is additive — legacy/prefixed forms must still work.
+
+describe('collectDecimalSuffixesFromDirNames — finding #4: bracket-form dirs', () => {
+  it('finds decimals in bracket on-disk dirs (GSD.02-06.1)', async () => {
+    const { collectDecimalSuffixesFromDirNames } = await import('./phase-lifecycle-policy.js');
+    const dirs = ['GSD.02-06.1-foo', 'GSD.02-06.2-bar', 'GSD.02-07-unrelated'];
+    const result = collectDecimalSuffixesFromDirNames('06', dirs);
+    expect(result.has(1)).toBe(true);
+    expect(result.has(2)).toBe(true);
+    expect(result.size).toBe(2);
+  });
+
+  it('finds zero-padded decimals in bracket dirs (CK.02-02.01)', async () => {
+    const { collectDecimalSuffixesFromDirNames } = await import('./phase-lifecycle-policy.js');
+    const dirs = ['CK.02-02.01-extraction', 'CK.02-02.03-render'];
+    const result = collectDecimalSuffixesFromDirNames('02', dirs);
+    expect(result.has(1)).toBe(true);
+    expect(result.has(3)).toBe(true);
+  });
+
+  it('still matches legacy hyphen-prefixed and bare forms (no regression)', async () => {
+    const { collectDecimalSuffixesFromDirNames } = await import('./phase-lifecycle-policy.js');
+    const dirs = ['GSD-06.4-legacy', '06.5-bare', 'MYAPP01-06.6-long'];
+    const result = collectDecimalSuffixesFromDirNames('06', dirs);
+    expect(result.has(4)).toBe(true);
+    expect(result.has(5)).toBe(true);
+    expect(result.has(6)).toBe(true);
+  });
+});
+
+describe('collectDecimalSuffixesFromRoadmap — finding #4: bracket headings', () => {
+  it('finds decimals in bracket ROADMAP headings (### [GSD.02] 02.01:)', async () => {
+    const { collectDecimalSuffixesFromRoadmap } = await import('./phase-lifecycle-policy.js');
+    const roadmap = [
+      '### [GSD.02] 02.01: First decimal phase',
+      '### [GSD.02] 02.02: Second decimal phase',
+      '### [GSD.02] 03: Unrelated base phase',
+    ].join('\n');
+    const result = collectDecimalSuffixesFromRoadmap('02', roadmap);
+    expect(result.has(1)).toBe(true);
+    expect(result.has(2)).toBe(true);
+    expect(result.size).toBe(2);
+  });
+
+  it('still finds decimals in legacy "Phase N.M:" headings (no regression)', async () => {
+    const { collectDecimalSuffixesFromRoadmap } = await import('./phase-lifecycle-policy.js');
+    const roadmap = '### Phase 02.3: legacy decimal\n#### Phase 02.4: deeper legacy';
+    const result = collectDecimalSuffixesFromRoadmap('02', roadmap);
+    expect(result.has(3)).toBe(true);
+    expect(result.has(4)).toBe(true);
+  });
+});
