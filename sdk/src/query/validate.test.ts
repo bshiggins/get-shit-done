@@ -365,6 +365,59 @@ describe('validateConsistency', () => {
     expect(warnings.some(w => w.includes('02') && w.includes('disk') && w.includes('not in ROADMAP'))).toBe(true);
   });
 
+  // ─── GSD-02.02 finding #5: validator blind to bracket forms ──────────────
+  // Bracket dirs (`GSD.02-02-slug`) start with a letter and bracket ROADMAP
+  // headings (`### [GSD.02] 02:`) drop the literal word "Phase", so the
+  // dir/roadmap extractors saw NOTHING → consistency check passed vacuously
+  // (drift backstop silently dead post-migration). Same class as #4.
+
+  it('reconciles bracket-form dirs against bracket ROADMAP headings (no false drift)', async () => {
+    await createPlanning({
+      roadmap: '# Roadmap\n\n### [GSD.02] 01: Foundation\n\n### [GSD.02] 02: Features\n',
+      phases: [
+        { dir: 'GSD.02-01-foundation', plans: ['01-01-PLAN.md'], summaries: ['01-01-SUMMARY.md'] },
+        { dir: 'GSD.02-02-features', plans: ['02-01-PLAN.md'], summaries: ['02-01-SUMMARY.md'] },
+      ],
+      config: { phase_naming: 'sequential', project_code: 'GSD' },
+    });
+
+    const result = await validateConsistency([], tmpDir);
+    const warnings = (result.data as Record<string, unknown>).warnings as string[];
+    // The bug: both sets empty → no warnings but ALSO no checking. The fix must
+    // actually reconcile — so no false "missing"/"orphan" warnings on a matched repo.
+    expect(warnings.some(w => w.includes('not in ROADMAP'))).toBe(false);
+    expect(warnings.some(w => w.includes('no directory'))).toBe(false);
+  });
+
+  it('flags an orphan bracket dir not in ROADMAP (W007 path)', async () => {
+    await createPlanning({
+      roadmap: '# Roadmap\n\n### [GSD.02] 01: Foundation\n',
+      phases: [
+        { dir: 'GSD.02-01-foundation', plans: ['01-01-PLAN.md'] },
+        { dir: 'GSD.02-02-orphan', plans: ['02-01-PLAN.md'] },
+      ],
+      config: { phase_naming: 'sequential', project_code: 'GSD' },
+    });
+
+    const result = await validateConsistency([], tmpDir);
+    const warnings = (result.data as Record<string, unknown>).warnings as string[];
+    expect(warnings.some(w => w.includes('02') && w.includes('disk') && w.includes('not in ROADMAP'))).toBe(true);
+  });
+
+  it('flags a bracket ROADMAP phase with no dir on disk (W006 path)', async () => {
+    await createPlanning({
+      roadmap: '# Roadmap\n\n### [GSD.02] 01: Foundation\n\n### [GSD.02] 02: Missing\n',
+      phases: [
+        { dir: 'GSD.02-01-foundation', plans: ['01-01-PLAN.md'] },
+      ],
+      config: { phase_naming: 'sequential', project_code: 'GSD' },
+    });
+
+    const result = await validateConsistency([], tmpDir);
+    const warnings = (result.data as Record<string, unknown>).warnings as string[];
+    expect(warnings.some(w => w.includes('02') && w.includes('ROADMAP') && w.includes('no directory'))).toBe(true);
+  });
+
   it('warns on gap in sequential phase numbering', async () => {
     await createPlanning({
       roadmap: '# Roadmap\n\n## Phase 1: Foundation\n\n## Phase 3: Polish\n',

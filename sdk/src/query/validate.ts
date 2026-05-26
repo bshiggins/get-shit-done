@@ -182,6 +182,25 @@ export const verifyKeyLinks: QueryHandler = async (args, projectDir) => {
   };
 };
 
+// ─── Bracket-aware phase extractors (GSD-02.02 finding #5) ───────────────────
+// The ROADMAP↔disk consistency checks must parse BOTH legacy and bracket forms:
+//   - dirs: `01-slug`, `CK-01-slug`, AND bracket `CK.02-01-slug` / `CK.02-01.3-slug`
+//   - headings: `## Phase 1:` AND bracket `### [CK.02] 01:`
+// Pre-fix these used `/^(\d+/` (leading-digit only) and `/Phase\s+/` (literal
+// word), so bracket forms — which start with a letter and drop "Phase" — were
+// invisible, silently disabling the drift backstop on every migrated repo (the
+// check passed vacuously because BOTH phase sets came back empty). Same bug
+// class as the #4 next-decimal blocker. DRY'd here so the pattern can't re-drift
+// across the (previously copy-pasted) call sites in validateConsistency/Health.
+
+/** Phase token from a dir name, tolerating optional `XX-`/`XX.MM-` (bracket) prefix. */
+const PHASE_DIR_TOKEN_RE = /^(?:[A-Z][A-Z0-9]*(?:\.\d+)?-)?(\d+[A-Z]?(?:\.\d+)*)/i;
+
+/** Fresh `/g` regex matching legacy `Phase N` AND bracket `[XX.MM] N` headings (colon-optional). */
+function roadmapHeadingPhaseRe(): RegExp {
+  return /#{2,4}\s*(?:Phase\s+|\[[A-Z][A-Z0-9]*\.\d+\]\s+)(\d+[A-Z]?(?:\.\d+)*)/gi;
+}
+
 // ─── validateConsistency ─────────────────────────────────────────────────
 
 /**
@@ -213,7 +232,7 @@ export const validateConsistency: QueryHandler = async (_args, projectDir, works
 
   // Extract phase numbers from ROADMAP headings
   const roadmapPhases = new Set<string>();
-  const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:/gi;
+  const phasePattern = roadmapHeadingPhaseRe();
   let m: RegExpExecArray | null;
   while ((m = phasePattern.exec(activeContent)) !== null) {
     roadmapPhases.add(m[1]);
@@ -226,7 +245,7 @@ export const validateConsistency: QueryHandler = async (_args, projectDir, works
     const entries = await readdir(paths.phases, { withFileTypes: true });
     diskDirs = entries.filter(e => e.isDirectory()).map(e => e.name).sort();
     for (const dir of diskDirs) {
-      const dm = dir.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
+      const dm = dir.match(PHASE_DIR_TOKEN_RE);
       if (dm) diskPhases.add(dm[1]);
     }
   } catch {
@@ -453,7 +472,7 @@ export const validateHealth: QueryHandler = async (args, projectDir, workstream)
         const entries = await readdir(phasesDir, { withFileTypes: true });
         for (const e of entries) {
           if (e.isDirectory()) {
-            const m = e.name.match(/^(\d+[A-Z]?(?:\.\d+)*)/);
+            const m = e.name.match(PHASE_DIR_TOKEN_RE);
             if (m) validPhases.add(m[1]);
           }
         }
@@ -464,7 +483,7 @@ export const validateHealth: QueryHandler = async (args, projectDir, workstream)
       // preamble/Backlog. We deliberately do NOT filter by current milestone.
       try {
         const roadmapRaw = await readFile(roadmapPath, 'utf-8');
-        const all = [...roadmapRaw.matchAll(/#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)/gi)];
+        const all = [...roadmapRaw.matchAll(roadmapHeadingPhaseRe())];
         for (const m of all) validPhases.add(m[1]);
       } catch { /* intentionally empty */ }
 
@@ -593,7 +612,7 @@ export const validateHealth: QueryHandler = async (args, projectDir, workstream)
     try {
       const roadmapContent = await readFile(roadmapPath, 'utf-8');
       const roadmapPhases = new Set<string>();
-      const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:/gi;
+      const phasePattern = roadmapHeadingPhaseRe();
       let m: RegExpExecArray | null;
       while ((m = phasePattern.exec(roadmapContent)) !== null) {
         roadmapPhases.add(m[1]);
@@ -604,7 +623,7 @@ export const validateHealth: QueryHandler = async (args, projectDir, workstream)
         const entries = await readdir(phasesDir, { withFileTypes: true });
         for (const e of entries) {
           if (e.isDirectory()) {
-            const dm = e.name.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
+            const dm = e.name.match(PHASE_DIR_TOKEN_RE);
             if (dm) diskPhases.add(dm[1]);
           }
         }
@@ -618,7 +637,7 @@ export const validateHealth: QueryHandler = async (args, projectDir, workstream)
           const archivedPhaseEntries = await readdir(join(planBase, 'milestones', milestoneEntry.name), { withFileTypes: true });
           for (const archivedPhase of archivedPhaseEntries) {
             if (!archivedPhase.isDirectory()) continue;
-            const dm = archivedPhase.name.match(/^(\d+[A-Z]?(?:\.\d+)*)/i);
+            const dm = archivedPhase.name.match(PHASE_DIR_TOKEN_RE);
             if (dm) diskPhases.add(dm[1]);
           }
         }
