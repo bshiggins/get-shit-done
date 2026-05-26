@@ -1,6 +1,29 @@
 # HANDOFF — get-shit-done
 
-## ✅ STATUS (2026-05-22 PM): migrator hardened across real projects; suite fully green; deploy is Brandon's (next week)
+## ✅ STATUS (2026-05-26): real-repo findings #1–#3 shipped; one release blocker found (next-decimal)
+
+On `feat/milestone-prefixed-phase-ids`, **suite 9489/9489**. Three real-repo migrator findings hardened this session (atomic TDD, each live-validated read-only, repos untouched):
+
+- **#1 — project_code inference** (`4a6f72bc`): config-unset repos (design-desk) infer project_code via prefix-first cascade (existing `XX-` dir prefix → repo-name initials → git remote → none), written back to config on `--apply`. `resolveProjectCode` + `deriveCodeFrom*` in roadmap-upgrade.cjs.
+- **#2 — dup half-migrated dir collisions** (`adeed386`): two source dirs → one canonical target (design-desk `01-`/`DD-01-`). Most-canonical survivor; collapse strict content-subset twins (reversible staging), REFUSE on divergence. `resolveDirCollisions`.
+- **#3 — sentinel-range dirs** (`3ffb7c87`): `0.x`/`999.x` (TCCC `00.1-blake-…`) migrate into full bracket form `[TCCC.01] 00.1` (milestone attached, token kept so `isSentinelPhaseId` still flags it). **Reverses D-07's dir-naming exemption** (semantics preserved via retained token). Brandon decision.
+
+### 🔴 RELEASE BLOCKER found (advisor verification, not yet fixed)
+
+**`next-decimal` is blind to bracket-form dirs.** `gsd-sdk query phase.next-decimal N` only finds decimals in bare/legacy dirs (`06.1-foo`), NOT in migrated bracket dirs (`TCCC.02-06.1-foo` → returns `existing:[]`, re-issues `06.1` → collision). Repo-wide (all decimal phases, not just sentinels), pre-existing in the bracket re-foundation — **not** caused by #3. Fix likely in `sdk/src/query/phase-lifecycle.ts` (`computeNextDecimalPhase` / its dir scan) to parse the bracket dir form. **Next session, before PR — this is a true blocker.**
+
+### Open items (next session)
+- **next-decimal bracket-awareness** (blocker, above).
+- **DD-04 decision**: design-desk's `DD-04-…` is an un-roadmapped D-20-prefixed dir (no matching ROADMAP entry) → not scheduled. Same LLM-legibility argument as #3. Decide: future-work vs finding #5.
+- **Reference doc stale**: `get-shit-done/references/phase-id-convention.md` doesn't document #1/#2/#3 — it's the contract Tom reviews against. Add a `docs(GSD-02.02)` commit before the PR.
+- **Repo `CLAUDE.md`** still says `--repo gsd-build/get-shit-done` — STALE (see upstream migration below).
+
+### ⚠️ UPSTREAM MIGRATED (2026-05-22) — retarget PRs to the fork
+`gsd-build/get-shit-done` was deprecated by maintainer **Tom Boucher (`trek-e`)** → active fork **`open-gsd/get-shit-done-redux`**. Issue **#3712 → redux #39** (already carries `approved-enhancement`). Verified good-faith migration (real `$GSD` *crypto-token* rug-pull, separate from the dev tool; TÂCHES vanished). Brandon emailed Tom out-of-band (`trekkie@nomorestars.com`) to confirm account-not-compromised; **awaiting reply** before pushing. A bracket-framed re-frame comment for #39 is drafted (in session). The eventual PR + CHANGELOG retarget to **redux**, not gsd-build. Full detail: `~/.claude/projects/-Users-Higgins/memory/projects/gsd-upstream-migration.md`.
+
+---
+
+## (prior) STATUS (2026-05-22 PM): migrator hardened across real projects; suite fully green; deploy is Brandon's (next week)
 
 Phase **GSD.02-02** (bracket-model re-foundation) is built, dogfooded against real projects, and **fully green: suite 9473/9473** (bug-3164 fixed this session). Convention work lives on `feat/milestone-prefixed-phase-ids`; this session's hardening + bug-3164 + auto-prompt enabler are consolidated onto it. The PIVOT spec below is the implemented design.
 
