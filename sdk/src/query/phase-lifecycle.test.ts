@@ -994,6 +994,108 @@ Stopped at: Started
 `;
 
 describe('phaseRemove', () => {
+  // GSD-02.02 emit-path: on a bracket repo, removal + renumber must be scoped to
+  // the removed phase's MILESTONE. The bracket model carries milestone identity
+  // in the heading prefix, so renumbering a different milestone's same-numbered
+  // phase would corrupt it. This is the linchpin safety test.
+  const BRACKET_MULTI_MILESTONE_ROADMAP = `# Roadmap
+
+## Current Milestone: v3.0
+
+### [GSD.03] 1: Alpha
+
+**Goal:** a
+**Plans:** 0 plans
+
+### [GSD.03] 2: Beta
+
+**Goal:** b
+**Plans:** 0 plans
+
+### [GSD.03] 3: Gamma
+
+**Goal:** c
+**Plans:** 0 plans
+
+## Milestone: v2.0
+
+### [GSD.02] 2: Other Beta
+
+**Goal:** x
+**Plans:** 0 plans
+
+### [GSD.02] 3: Other Gamma
+
+**Goal:** y
+**Plans:** 0 plans
+
+---
+*Last updated: 2026-04-08*
+`;
+  const BRACKET_STATE = `---
+gsd_state_version: 1.0
+milestone: v3.0
+total_phases: 5
+---
+`;
+
+  it('scopes integer renumber to the removed phase milestone (cross-milestone safety)', async () => {
+    const { phaseRemove } = await import('./phase-lifecycle.js');
+    const phasesDir = join(tmpDir, '.planning', 'phases');
+    await setupTestProject(tmpDir, {
+      roadmap: BRACKET_MULTI_MILESTONE_ROADMAP,
+      state: BRACKET_STATE,
+      config: { model_profile: 'balanced', phase_naming: 'sequential', project_code: 'GSD', phase_id_convention: 'bracket' },
+      phases: ['GSD.03-01-alpha', 'GSD.03-02-beta', 'GSD.03-03-gamma', 'GSD.02-02-other-beta', 'GSD.02-03-other-gamma'],
+    });
+
+    // Remove phase 1 (unique to GSD.03) with --force (no SUMMARY guard noise)
+    const result = await phaseRemove(['1', '--force'], tmpDir);
+    expect((result.data as Record<string, unknown>).roadmap_updated).toBe(true);
+
+    const remaining = (await readdir(phasesDir, { withFileTypes: true }))
+      .filter(e => e.isDirectory()).map(e => e.name).sort();
+
+    // GSD.03: Beta 2->1, Gamma 3->2 (prefix preserved); Alpha removed
+    expect(remaining).toContain('GSD.03-01-beta');
+    expect(remaining).toContain('GSD.03-02-gamma');
+    expect(remaining).not.toContain('GSD.03-01-alpha');
+    // GSD.02 (other milestone) MUST be untouched
+    expect(remaining).toContain('GSD.02-02-other-beta');
+    expect(remaining).toContain('GSD.02-03-other-gamma');
+
+    const roadmap = await readFile(join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+    // Section removed
+    expect(roadmap).not.toContain('Alpha');
+    // GSD.03 headings renumbered
+    expect(roadmap).toContain('### [GSD.03] 1: Beta');
+    expect(roadmap).toContain('### [GSD.03] 2: Gamma');
+    expect(roadmap).not.toContain('### [GSD.03] 3:');
+    // GSD.02 headings untouched (cross-milestone safety)
+    expect(roadmap).toContain('### [GSD.02] 2: Other Beta');
+    expect(roadmap).toContain('### [GSD.02] 3: Other Gamma');
+  });
+
+  it('removes a bracket decimal phase and renumbers siblings within the prefix', async () => {
+    const { phaseRemove } = await import('./phase-lifecycle.js');
+    const phasesDir = join(tmpDir, '.planning', 'phases');
+    await setupTestProject(tmpDir, {
+      roadmap: BRACKET_MULTI_MILESTONE_ROADMAP,
+      state: BRACKET_STATE,
+      config: { model_profile: 'balanced', phase_naming: 'sequential', project_code: 'GSD', phase_id_convention: 'bracket' },
+      phases: ['GSD.03-02-beta', 'GSD.03-02.1-beta-hotfix', 'GSD.03-02.2-beta-followup'],
+    });
+
+    await phaseRemove(['2.1', '--force'], tmpDir);
+
+    const remaining = (await readdir(phasesDir, { withFileTypes: true }))
+      .filter(e => e.isDirectory()).map(e => e.name).sort();
+    // 2.2 -> 2.1, prefix preserved; removed 2.1 gone
+    expect(remaining).toContain('GSD.03-02.1-beta-followup');
+    expect(remaining).not.toContain('GSD.03-02.2-beta-followup');
+    expect(remaining).toContain('GSD.03-02-beta');
+  });
+
   it('removes integer phase directory and renumbers subsequent phases', async () => {
     const { phaseRemove } = await import('./phase-lifecycle.js');
     const phasesDir = join(tmpDir, '.planning', 'phases');

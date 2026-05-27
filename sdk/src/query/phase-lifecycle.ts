@@ -658,18 +658,27 @@ async function renameDecimalPhases(
   phasesDir: string,
   baseInt: string,
   removedDecimal: number,
+  milestonePrefix?: string | null,
 ): Promise<{ renamedDirs: Array<{ from: string; to: string }>; renamedFiles: Array<{ from: string; to: string }> }> {
   const renamedDirs: Array<{ from: string; to: string }> = [];
   const renamedFiles: Array<{ from: string; to: string }> = [];
 
-  const decPattern = new RegExp(`^${escapeRegex(baseInt)}\\.(\\d+)-(.+)$`);
+  // GSD-02.02: tolerate an optional bracket on-disk prefix (`GSD.03-`). The
+  // prefix is captured so the rename can preserve it, and renumbering is scoped
+  // to the removed phase's milestone (`milestonePrefix`) so a same-numbered
+  // decimal in another milestone is never touched.
+  const decPattern = new RegExp(`^(?:([A-Z][A-Z0-9]*\\.\\d+)-)?${escapeRegex(baseInt)}\\.(\\d+)-(.+)$`, 'i');
+  const scope = milestonePrefix ?? null;
   const entries = await readdir(phasesDir, { withFileTypes: true });
   const dirs = entries.filter(e => e.isDirectory()).map(e => e.name);
 
   const toRename = dirs
     .map(dir => {
       const m = dir.match(decPattern);
-      return m ? { dir, oldDecimal: parseInt(m[1], 10), slug: m[2] } : null;
+      if (!m) return null;
+      const dirPrefix = m[1] ?? null;
+      if (dirPrefix !== scope) return null; // milestone scoping (both null for legacy)
+      return { dir, prefix: dirPrefix, oldDecimal: parseInt(m[2], 10), slug: m[3] };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null && item.oldDecimal > removedDecimal)
     .sort((a, b) => b.oldDecimal - a.oldDecimal); // DESCENDING to avoid conflicts
@@ -678,7 +687,8 @@ async function renameDecimalPhases(
     const newDecimal = item.oldDecimal - 1;
     const oldPhaseId = `${baseInt}.${item.oldDecimal}`;
     const newPhaseId = `${baseInt}.${newDecimal}`;
-    const newDirName = `${baseInt}.${newDecimal}-${item.slug}`;
+    const dirPrefixPart = item.prefix ? `${item.prefix}-` : '';
+    const newDirName = `${dirPrefixPart}${baseInt}.${newDecimal}-${item.slug}`;
 
     await rename(join(phasesDir, item.dir), join(phasesDir, newDirName));
     renamedDirs.push({ from: item.dir, to: newDirName });
@@ -715,6 +725,7 @@ async function renameDecimalPhases(
 async function renameIntegerPhases(
   phasesDir: string,
   removedInt: number,
+  milestonePrefix?: string | null,
 ): Promise<{ renamedDirs: Array<{ from: string; to: string }>; renamedFiles: Array<{ from: string; to: string }> }> {
   const renamedDirs: Array<{ from: string; to: string }> = [];
   const renamedFiles: Array<{ from: string; to: string }> = [];
@@ -722,18 +733,27 @@ async function renameIntegerPhases(
   const entries = await readdir(phasesDir, { withFileTypes: true });
   const dirs = entries.filter(e => e.isDirectory()).map(e => e.name);
 
+  // GSD-02.02: capture an optional bracket on-disk prefix (`GSD.03-`) and scope
+  // renumbering to the removed phase's milestone (`milestonePrefix`). The bracket
+  // model puts milestone identity in the prefix, so a same-numbered phase in
+  // another milestone must NOT be renumbered. Legacy repos (no prefix) keep the
+  // original prefixless behavior via the both-null match.
+  const scope = milestonePrefix ?? null;
   const toRename = dirs
     .map(dir => {
-      const m = dir.match(/^(\d+)([A-Z])?(?:\.(\d+))?-(.+)$/i);
+      const m = dir.match(/^(?:([A-Z][A-Z0-9]*\.\d+)-)?(\d+)([A-Z])?(?:\.(\d+))?-(.+)$/i);
       if (!m) return null;
-      const dirInt = parseInt(m[1], 10);
+      const dirPrefix = m[1] ?? null;
+      if (dirPrefix !== scope) return null; // milestone scoping (both null for legacy)
+      const dirInt = parseInt(m[2], 10);
       if (dirInt <= removedInt) return null;
       return {
         dir,
+        prefix: dirPrefix,
         oldInt: dirInt,
-        letter: m[2] ? m[2].toUpperCase() : '',
-        decimal: m[3] !== undefined ? parseInt(m[3], 10) : null,
-        slug: m[4],
+        letter: m[3] ? m[3].toUpperCase() : '',
+        decimal: m[4] !== undefined ? parseInt(m[4], 10) : null,
+        slug: m[5],
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null)
@@ -749,7 +769,8 @@ async function renameIntegerPhases(
     const decimalSuffix = item.decimal !== null ? `.${item.decimal}` : '';
     const oldPrefix = `${oldPadded}${letterSuffix}${decimalSuffix}`;
     const newPrefix = `${newPadded}${letterSuffix}${decimalSuffix}`;
-    const newDirName = `${newPrefix}-${item.slug}`;
+    const dirPrefixPart = item.prefix ? `${item.prefix}-` : '';
+    const newDirName = `${dirPrefixPart}${newPrefix}-${item.slug}`;
 
     await rename(join(phasesDir, item.dir), join(phasesDir, newDirName));
     renamedDirs.push({ from: item.dir, to: newDirName });
@@ -787,9 +808,44 @@ async function updateRoadmapAfterPhaseRemoval(
   isDecimal: boolean,
   removedInt: number,
   workstream?: string,
+  milestonePrefix?: string | null,
 ): Promise<void> {
   await readModifyWriteRoadmapMd(projectDir, (content) => {
     const escaped = escapeRegex(targetPhase);
+
+    // GSD-02.02 bracket model: when the removed phase lives in a bracket milestone
+    // (`milestonePrefix` e.g. `GSD.03`), milestone identity lives in the heading
+    // prefix — so removal + renumber are SCOPED to that exact prefix. We remove
+    // the `### [GSD.03] N:` section and renumber only this milestone's headings.
+    // Bare-number ROADMAP refs (plan-id checkboxes, table rows, inline "Phase N",
+    // bare-number depends-on) are deliberately NOT rewritten on bracket repos:
+    // those numbers are milestone-ambiguous across the full document, and the
+    // bracket model carries renumber semantics in the heading prefix, not in bare
+    // numbers. (See references/phase-id-convention.md.)
+    if (milestonePrefix) {
+      const escPfx = escapeRegex(milestonePrefix);
+      // Stop the section sweep at the next heading of ANY form (bracket or legacy).
+      const anyHeadingAlt = '(?:Phase\\s+|\\[[A-Z][A-Z0-9]*\\.\\d+\\]\\s+)';
+      content = content.replace(
+        new RegExp(`\\n?#{2,4}\\s*\\[${escPfx}\\]\\s+${escaped}\\s*:[\\s\\S]*?(?=\\n#{2,4}\\s+${anyHeadingAlt}\\d|$)`, 'i'),
+        '',
+      );
+      if (!isDecimal) {
+        const MAX_PHASE = 99;
+        // ASCENDING from the removed number: decrement each heading exactly once.
+        // (Descending global string-replace cascades — a heading renumbered to N
+        // gets matched again when the loop reaches N. Ascending guarantees the
+        // number being matched still holds its original value.)
+        for (let oldNum = removedInt + 1; oldNum <= MAX_PHASE; oldNum++) {
+          // Renumber only THIS milestone's bracket headings: `### [GSD.03] N:`.
+          content = content.replace(
+            new RegExp(`(#{2,4}\\s*\\[${escPfx}\\]\\s+)${oldNum}(\\s*:)`, 'g'),
+            `$1${oldNum - 1}$2`,
+          );
+        }
+      }
+      return content;
+    }
 
     // Remove the phase section (header + body until next phase header or end)
     content = content.replace(
@@ -911,6 +967,12 @@ export const phaseRemove: QueryHandler = async (args, projectDir, workstream) =>
     throw new GSDError(`Phase ${targetPhase} not found`, ErrorClassification.Validation);
   }
 
+  // GSD-02.02: the removed phase's bracket on-disk prefix (`GSD.03`), if any.
+  // Threaded into the disk-renumber + ROADMAP update so renumbering is scoped to
+  // this milestone and never corrupts a same-numbered phase in another one.
+  const milestonePrefixMatch = targetDir.match(/^([A-Z][A-Z0-9]*\.\d+)-/i);
+  const milestonePrefix = milestonePrefixMatch ? milestonePrefixMatch[1] : null;
+
   // Guard against removing executed work
   if (!force) {
     const files = await readdir(join(phasesDir, targetDir));
@@ -940,16 +1002,16 @@ export const phaseRemove: QueryHandler = async (args, projectDir, workstream) =>
       if (isNaN(decimalPart)) {
         throw new GSDError(`Invalid decimal part in phase: ${targetPhase}`, ErrorClassification.Validation);
       }
-      renamed = await renameDecimalPhases(phasesDir, parts[0], decimalPart);
+      renamed = await renameDecimalPhases(phasesDir, parts[0], decimalPart, milestonePrefix);
     } else {
-      renamed = await renameIntegerPhases(phasesDir, parseInt(normalized, 10));
+      renamed = await renameIntegerPhases(phasesDir, parseInt(normalized, 10), milestonePrefix);
     }
     renamedDirs = renamed.renamedDirs;
     renamedFiles = renamed.renamedFiles;
   } catch { /* intentionally empty — renaming is best-effort */ }
 
   // Update ROADMAP.md
-  await updateRoadmapAfterPhaseRemoval(projectDir, targetPhase, isDecimal, parseInt(normalized, 10), workstream);
+  await updateRoadmapAfterPhaseRemoval(projectDir, targetPhase, isDecimal, parseInt(normalized, 10), workstream, milestonePrefix);
 
   // Update STATE.md: decrement total_phases
   let stateUpdated = false;
