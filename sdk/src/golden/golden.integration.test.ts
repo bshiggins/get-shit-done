@@ -226,11 +226,43 @@ describe('Golden file tests', () => {
   });
 
   describe('progress', () => {
-    it('SDK JSON matches gsd-tools.cjs (`progress json`)', async () => {
+    // GSD-02.02 (SDK-leads-CJS, bracket repos): on a bracket-form `.planning/`
+    // the SDK dir-scanners extract `phases[].number`/`name` correctly (e.g.
+    // `"01"` + the real name) while the LEGACY `core.cjs` dir-scanners stay
+    // bracket-blind (raw `GSD.01-01-…` dir token + empty name). Per ADR-3524 the
+    // SDK owns behavior and the CJS is being retired, so we deliberately relax
+    // parity on exactly those two bracket-blind fields and instead POSITIVELY
+    // assert the SDK is bracket-correct — rather than mirror the read-path sweep
+    // into the dying CJS. All other fields still hold strict CJS parity.
+    // (Brandon-approved 2026-05-27.) See references/phase-id-convention.md.
+    it('SDK JSON matches gsd-tools.cjs (`progress json`) — except bracket-blind phase fields', async () => {
       const gsdOutput = await captureGsdToolsOutput('progress', ['json'], REPO_ROOT);
       const registry = createRegistry();
       const sdkResult = await registry.dispatch('progress', [], REPO_ROOT);
-      expect(sdkResult.data).toEqual(gsdOutput);
+
+      const stripBracketBlindPhaseFields = (data: unknown): unknown => {
+        const clone = structuredClone(data) as Record<string, unknown>;
+        if (Array.isArray(clone?.phases)) {
+          clone.phases = (clone.phases as Array<Record<string, unknown>>).map(p => {
+            const { number: _n, name: _nm, ...rest } = p;
+            return rest;
+          });
+        }
+        return clone;
+      };
+
+      // Strict parity on every field EXCEPT the two known bracket-blind ones.
+      expect(stripBracketBlindPhaseFields(sdkResult.data)).toEqual(stripBracketBlindPhaseFields(gsdOutput));
+
+      // SDK-leads-CJS: assert the SDK actually extracted bracket-correct values
+      // (short numeric phase token, never the raw `GSD.NN-` dir token).
+      const sdkPhases = (sdkResult.data as { phases?: Array<{ number?: unknown }> }).phases;
+      if (Array.isArray(sdkPhases)) {
+        for (const p of sdkPhases) {
+          expect(String(p.number)).toMatch(/^\d+/);
+          expect(String(p.number)).not.toMatch(/^[A-Z]+\./);
+        }
+      }
     });
   });
 
