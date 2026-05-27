@@ -35,7 +35,7 @@ import {
 } from './helpers.js';
 import { extractFrontmatter } from './frontmatter.js';
 import { extractCurrentMilestone } from './roadmap.js';
-import { getMilestonePhaseFilter } from './state.js';
+import { getMilestonePhaseFilter, deriveMilestonePadded } from './state.js';
 import {
   acquireStateLock,
   readModifyWriteStateMdFull,
@@ -138,11 +138,22 @@ export const phaseAdd: QueryHandler = async (args, projectDir, workstream) => {
     const phasesDir = planningPaths(projectDir, workstream).phases;
     const dirNames = await listDirectories(phasesDir);
 
+    // GSD-02.02 bracket EMIT: a repo emits bracket-form dirs/headings only when
+    // it has opted into the bracket convention AND has a project_code (the
+    // bracket form requires both). Gate on the convention — NOT project_code
+    // presence — so a legacy repo that merely set a project_code keeps legacy
+    // emit (the CJS phase.cjs gates on project_code alone; that is a latent bug
+    // the SDK does not inherit). milestonePadded comes from STATE.md.
+    const useBracket = config.phase_id_convention === 'bracket' && !!projectCode;
+    const milestonePadded = useBracket ? await deriveMilestonePadded(projectDir, workstream) : '';
+    const effectivePrefix = useBracket ? `${projectCode}.${milestonePadded}-` : prefix;
+    const bracketPrefix = useBracket ? `[${projectCode}.${milestonePadded}]` : null;
+
     const nextSequentialPhaseId = computeNextSequentialPhaseId(milestoneContent, dirNames);
     const { phaseId: resolvedPhaseId, dirName: resolvedDirName } = computePhaseDirectory(
       config.phase_naming,
       slug,
-      prefix,
+      effectivePrefix,
       nextSequentialPhaseId,
       customId || undefined,
     );
@@ -154,7 +165,7 @@ export const phaseAdd: QueryHandler = async (args, projectDir, workstream) => {
       throw new GSDError('Phase ID was not computed', ErrorClassification.Execution);
     }
 
-    const resolvedEntry = buildPhaseRoadmapEntry(resolvedPhaseId, description, config.phase_naming);
+    const resolvedEntry = buildPhaseRoadmapEntry(resolvedPhaseId, description, config.phase_naming, bracketPrefix);
 
     return { resolvedPhaseId, resolvedDirName, resolvedEntry };
   };

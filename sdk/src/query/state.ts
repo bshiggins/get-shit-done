@@ -79,6 +79,27 @@ export async function getMilestonePhaseFilter(projectDir: string, workstream?: s
 }
 
 /**
+ * Derive the active milestone integer (2-digit zero-padded) from STATE.md's
+ * `milestone:` field — the source for the bracket-form project prefix
+ * (`{projectCode}.{milestonePadded}-`) on bracket-convention repos.
+ *
+ * Port of `deriveMilestonePadded` in `get-shit-done/bin/lib/phase.cjs:78`,
+ * kept byte-for-byte equivalent so SDK and CJS emit identical bracket prefixes.
+ * Returns `'00'` when STATE.md is absent or has no parseable milestone field.
+ */
+export async function deriveMilestonePadded(projectDir: string, workstream?: string): Promise<string> {
+  try {
+    const statePath = planningPaths(projectDir, workstream).state;
+    const stateRaw = await readFile(statePath, 'utf-8');
+    const milestoneMatch = stateRaw.match(/^milestone:\s*v?(\d+)/m);
+    if (!milestoneMatch) return '00';
+    return String(parseInt(milestoneMatch[1]!, 10)).padStart(2, '0');
+  } catch {
+    return '00';
+  }
+}
+
+/**
  * Build state frontmatter from STATE.md body content and disk scanning.
  *
  * Port of buildStateFrontmatter from state.cjs lines 650-760.

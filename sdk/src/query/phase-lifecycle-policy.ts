@@ -156,12 +156,21 @@ export function buildPhaseRoadmapEntry(
   phaseId: number | string,
   description: string,
   namingMode: unknown,
+  bracketPrefix?: string | null,
 ): string {
   const prevPhase = typeof phaseId === 'number' ? phaseId - 1 : null;
+  // GSD-02.02 bracket EMIT: when a bracket prefix (e.g. `[GSD.03]`) is supplied,
+  // the heading drops the literal "Phase" word (the milestone lives inside the
+  // bracket) and the Depends-on reference drops it too — mirroring the CJS
+  // phase.cjs bracket templates so the two implementations stay in parity.
+  // bracketPrefix unset/null → unchanged legacy form for non-bracket repos.
+  const heading = bracketPrefix ? `${bracketPrefix} ${phaseId}` : `Phase ${phaseId}`;
   const dependsOn = namingMode === 'custom' || prevPhase === null || prevPhase < 1
     ? ''
-    : `\n**Depends on:** Phase ${prevPhase}`;
-  return `\n### Phase ${phaseId}: ${description}\n\n**Goal:** [To be planned]\n**Requirements**: TBD${dependsOn}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd-plan-phase ${phaseId} to break down)\n`;
+    : bracketPrefix
+      ? `\n**Depends on:** ${prevPhase}`
+      : `\n**Depends on:** Phase ${prevPhase}`;
+  return `\n### ${heading}: ${description}\n\n**Goal:** [To be planned]\n**Requirements**: TBD${dependsOn}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd-plan-phase ${phaseId} to break down)\n`;
 }
 
 export function collectDecimalSuffixesFromDirNames(basePhase: string, dirNames: string[]): Set<number> {

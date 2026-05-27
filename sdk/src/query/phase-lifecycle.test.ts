@@ -325,6 +325,54 @@ describe('phaseAdd', () => {
     expect(roadmap).toContain('**Goal:** [To be planned]');
   });
 
+  // GSD-02.02 emit-path: bracket-form EMIT (dir + heading + depends-on) when the
+  // repo has opted into the bracket convention (phase_id_convention === 'bracket')
+  // AND has a project_code. Milestone for the bracket prefix derives from STATE.md
+  // `milestone:` (v3.0 → '03'), matching the CJS deriveMilestonePadded reference.
+  it('emits bracket dir + heading + depends-on on a bracket-convention repo', async () => {
+    const { phaseAdd } = await import('./phase-lifecycle.js');
+    await setupTestProject(tmpDir, {
+      phases: ['GSD.03-09-foundation', 'GSD.03-10-read-only-queries'],
+      config: { model_profile: 'balanced', phase_naming: 'sequential', project_code: 'GSD', phase_id_convention: 'bracket' },
+      // MINIMAL_STATE / MINIMAL_ROADMAP both carry milestone v3.0
+    });
+
+    const result = await phaseAdd(['New Feature'], tmpDir);
+    const data = result.data as Record<string, unknown>;
+
+    expect(data.phase_number).toBe(11);
+    // Bracket on-disk Option-B: {project}.{milestonePadded}-{paddedPhase}-{slug}
+    expect(data.directory as string).toContain('GSD.03-11-new-feature');
+    expect(data.directory as string).not.toContain('GSD-11-'); // not legacy form
+
+    const roadmap = await readFile(join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+    // Bracket heading: no literal "Phase" word, milestone inside the bracket,
+    // raw (unpadded) phase integer — mirrors the SDK legacy heading convention.
+    expect(roadmap).toContain('### [GSD.03] 11: New Feature');
+    expect(roadmap).not.toContain('### Phase 11:'); // legacy heading must be gone
+    // Bracket depends-on drops the "Phase" word
+    expect(roadmap).toContain('**Depends on:** 10');
+    expect(roadmap).not.toContain('**Depends on:** Phase 10');
+  });
+
+  // Regression guard: a repo WITHOUT the bracket opt-in keeps legacy emit, even
+  // when project_code is set (the convention gate, not project_code, decides).
+  it('keeps legacy emit when project_code is set but convention is not bracket', async () => {
+    const { phaseAdd } = await import('./phase-lifecycle.js');
+    await setupTestProject(tmpDir, {
+      phases: ['09-foundation', '10-read-only-queries'],
+      config: { model_profile: 'balanced', phase_naming: 'sequential', project_code: 'GSD' },
+    });
+
+    const result = await phaseAdd(['New Feature'], tmpDir);
+    const data = result.data as Record<string, unknown>;
+
+    expect(data.directory as string).toContain('GSD-11-new-feature'); // legacy prefix
+    const roadmap = await readFile(join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+    expect(roadmap).toContain('### Phase 11: New Feature');
+    expect(roadmap).not.toContain('[GSD.');
+  });
+
   it('skips phases >= 999 when calculating next number (backlog exclusion)', async () => {
     const { phaseAdd } = await import('./phase-lifecycle.js');
     const roadmapWith999 = MINIMAL_ROADMAP.replace(
