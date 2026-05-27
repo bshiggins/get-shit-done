@@ -1,5 +1,28 @@
 # HANDOFF — get-shit-done
 
+## ✅ STATUS (2026-05-27): bracket EMIT-PATH hardening COMPLETE + progress parity relaxed
+
+On `feat/milestone-prefixed-phase-ids`. The two emit-path follow-ups the prior STATUS flagged are **done**, plus phase.remove (which the investigation revealed was unbuilt in BOTH impls). 5 atomic commits (`e2f84599`..`1b5a8357`), TDD, run as hardening commits (same cadence as #1–#5 / C1–C5).
+
+**What landed (all SDK, convention-gated on `phase_id_convention === 'bracket'`):**
+- **`e2f84599` phase.add EMIT** — was the chicken-and-egg: numbering was fixed (C2) but emit stayed legacy (`GSD-03` + `### Phase 3:`). Now emits bracket dir `{PROJECT}.{MM}-{N}-slug`, heading `### [{PROJECT}.{MM}] {N}:` (no "Phase" word), `**Depends on:** {N}`. New SDK `deriveMilestonePadded` (reads STATE.md `milestone:`, byte-equiv to CJS). **Verified live:** dry-run on this repo now returns `GSD.01-03-smoke-probe` + `### [GSD.01] 3:` (milestone 01 because this repo's STATE says `v1.0` — internally consistent; the prior handoff's "GSD.02-03" guess didn't account for STATE).
+- **`fa642661` phase.insert** — was bracket-blind on BOTH read (3 heading patterns keyed on `Phase N:` → couldn't find the after-phase) and emit. Shared bracket-tolerant `HEADING_PREFIX` alternation + bracket emit.
+- **`a5d8b724` phase.remove** — was UNBUILT in both SDK and CJS (CJS `renameIntegerPhases` identically bracket-blind). Now **milestone-scoped**: disk renumber (both rename helpers capture+preserve the `{PROJECT}.{MM}-` prefix, scoped to the removed phase's milestone), ROADMAP bracket section-removal + heading-renumber scoped to the exact prefix. **Fixed a latent cascade bug** (descending global string-replace re-matches a just-renumbered heading — present in the legacy path too; made ASCENDING). **Deliberate scope:** bare-number ROADMAP refs (plan-id checkboxes, table rows, inline "Phase N", bare `Depends on`) are NOT rewritten on bracket repos — milestone-ambiguous; bracket carries renumber semantics in the heading prefix. Linchpin test: two milestones w/ same phase numbers, remove from one, assert the other untouched on disk AND ROADMAP.
+- **`737af3a6` progress golden parity relaxed** — strips the two bracket-blind fields (`phases[].number`/`name`) before `toEqual`, keeps strict parity on all else, positively asserts SDK is bracket-correct. Per ADR-3524 (SDK leads, CJS retiring) + Brandon's call. Does NOT mirror into CJS, does NOT revert the SDK fix.
+- **`1b5a8357` doc** — `references/phase-id-convention.md` gains a "Read & Emit Hardening" section (grammar unchanged).
+
+**Gating decision (differs from CJS, intentional):** SDK emit gates on `phase_id_convention === 'bracket'`; the CJS `phase.cjs` gates on `project_code` presence. The drift gate fires ONLY when convention is already bracket (verified `roadmap-upgrade.cjs:1711`), so it does NOT backstop a legacy-repo-with-project_code — meaning the CJS `project_code`-gate is a **latent bug** (would emit bracket into a legacy repo). The SDK does not inherit it. **Flagged for CJS cleanup-or-retirement, NOT fixed here** (`phase.cjs:641/733/827`).
+
+**init.ts:** confirmed NON-issue — it has no notion of `phase_id_convention`, so legacy-at-init is correct (convention is set later by the migrator).
+
+**Suite:** golden+query **5 failed / 1258 passed** (was 6 — the lone NEW read-sweep failure `progress` is now relaxed). phase-lifecycle 89/89. The remaining **5 are pre-existing, NON-convention baseline failures** for separate triage: `config-mutation > configNewProject` (defaults), `golden-policy` (registry coverage), `golden.integration > validate.health` (repairable_count + warning fix-text divergence — a genuine SDK/CJS logic diff entangled with this repo's stale STATE.md, NOT clean bracket-blindness — do NOT relax it as bracket), `read-only-parity > stats.json` + `history.digest` (git/timestamp state). Full E2E (phase-runner/lifecycle-e2e) untouched by SDK changes (they spawn the CJS) — confirmed flaky-in-concurrent, pass in isolation.
+
+**Per Brandon (2026-05-27): nothing goes up to Tom until the product is complete.** The emit story is now complete (add/insert/remove). PR to redux stays gated.
+
+**Next arc (pre-PR):** triage the 5 baseline failures (esp. validate.health — its own thing); optionally mirror the read+emit sweep into core.cjs OR formally retire the CJS dir-scanners; the CJS `project_code`-emit-gate latent bug; then CHANGELOG + #39 bracket re-frame → PR to `open-gsd/get-shit-done-redux`.
+
+---
+
 ## ✅ STATUS (2026-05-26 late PM): bracket READ-PATH hardening sweep COMPLETE (C1–C5)
 
 On `feat/milestone-prefixed-phase-ids`. The Brandon-approved read-path sweep is done — 5 atomic commits (`4a5ed53a`..`2cb85a2d`), run as hardening commits like findings #1–#5 (Option B; no formal phase, since phase.add was the bootstrap chicken-and-egg). All ~12 bracket-blind dir-scanners now route through ONE centralized, bracket-aware helper.
