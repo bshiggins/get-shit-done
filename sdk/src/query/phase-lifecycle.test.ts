@@ -749,6 +749,48 @@ describe('phaseInsert', () => {
     expect(newDir).toBeTruthy();
   });
 
+  // GSD-02.02 emit-path: on a bracket-convention repo, phase.insert must both
+  // FIND the after-phase via its bracket heading (no "Phase" word) AND emit the
+  // inserted phase in bracket form (dir + heading + depends-on).
+  it('finds bracket after-phase and emits bracket form on a bracket repo', async () => {
+    const { phaseInsert } = await import('./phase-lifecycle.js');
+    const bracketRoadmap = `# Roadmap
+
+## Current Milestone: v3.0 SDK-First Migration
+
+### [GSD.03] 9: Foundation
+
+**Goal:** Build foundation
+**Plans:** 0 plans
+
+### [GSD.03] 10: Read-Only Queries
+
+**Goal:** Port queries.
+**Plans:** 0 plans
+
+---
+*Last updated: 2026-04-08*
+`;
+    await setupTestProject(tmpDir, {
+      roadmap: bracketRoadmap,
+      phases: ['GSD.03-09-foundation', 'GSD.03-10-read-only-queries'],
+      config: { model_profile: 'balanced', phase_naming: 'sequential', project_code: 'GSD', phase_id_convention: 'bracket' },
+    });
+
+    const result = await phaseInsert(['10', 'Urgent Fix'], tmpDir);
+    const data = result.data as Record<string, unknown>;
+
+    expect(data.phase_number).toBe('10.1');
+    expect(data.directory as string).toContain('GSD.03-10.1-urgent-fix');
+    expect(data.directory as string).not.toContain('GSD-10.1-'); // not legacy
+
+    const roadmap = await readFile(join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+    expect(roadmap).toContain('### [GSD.03] 10.1: Urgent Fix (INSERTED)');
+    expect(roadmap).not.toContain('### Phase 10.1:');
+    expect(roadmap).toContain('**Depends on:** 10');
+    expect(roadmap).not.toContain('**Depends on:** Phase 10');
+  });
+
   it('scans both directories and ROADMAP.md for existing decimals to avoid collisions', async () => {
     const { phaseInsert } = await import('./phase-lifecycle.js');
     await setupTestProject(tmpDir, {

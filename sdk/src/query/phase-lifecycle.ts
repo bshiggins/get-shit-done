@@ -378,7 +378,12 @@ export const phaseInsert: QueryHandler = async (args, projectDir, workstream) =>
     const normalizedAfter = normalizePhaseName(afterPhase);
     const unpadded = normalizedAfter.replace(/^0+/, '');
     const afterPhaseEscaped = unpadded.replace(/\./g, '\\.');
-    const targetPattern = new RegExp(`#{2,4}\\s*Phase\\s+0*${afterPhaseEscaped}:`, 'i');
+    // GSD-02.02 read-path: tolerate BOTH legacy `Phase N:` and bracket-model
+    // `[GSD.03] N:` headings (bracket drops the literal "Phase" word). Mirrors
+    // the alternation in helpers.roadmapHeadingPhaseRe() and the CJS phase.cjs
+    // insert path, so phase.insert can find an after-phase on a bracket repo.
+    const HEADING_PREFIX = '(?:Phase\\s+|\\[[A-Z][A-Z0-9]*\\.\\d+\\]\\s+)';
+    const targetPattern = new RegExp(`#{2,4}\\s*${HEADING_PREFIX}0*${afterPhaseEscaped}:`, 'i');
     if (!targetPattern.test(content)) {
       throw new GSDError(`Phase ${afterPhase} not found in ROADMAP.md`, ErrorClassification.Validation);
     }
@@ -408,7 +413,14 @@ export const phaseInsert: QueryHandler = async (args, projectDir, workstream) =>
     } catch { /* use defaults */ }
     const projectCode = (insertConfig.project_code as string) || '';
     assertSafeProjectCode(projectCode);
-    const pfx = projectCode ? `${projectCode}-` : '';
+    // GSD-02.02 bracket EMIT: gate on the bracket convention (not project_code
+    // presence — see phase.add). Bracket → dir prefix `{project}.{milestone}-`,
+    // heading `### [{project}.{milestone}] {decimal}: ... (INSERTED)` (no "Phase"
+    // word), `**Depends on:** {afterPhase}`. Legacy form otherwise.
+    const useBracket = insertConfig.phase_id_convention === 'bracket' && !!projectCode;
+    const milestonePadded = useBracket ? await deriveMilestonePadded(projectDir, workstream) : '';
+    const pfx = useBracket ? `${projectCode}.${milestonePadded}-` : (projectCode ? `${projectCode}-` : '');
+    const bracketPrefix = useBracket ? `[${projectCode}.${milestonePadded}]` : null;
     dirName = `${pfx}${decimalPhase}-${slug}`;
     assertSafePhaseDirName(dirName);
     const dirPath = join(phasesDir, dirName);
@@ -417,10 +429,13 @@ export const phaseInsert: QueryHandler = async (args, projectDir, workstream) =>
     await ensureDirectoryWithGitkeep(dirPath);
 
     // Build phase entry
-    const phaseEntry = `\n### Phase ${decimalPhase}: ${description} (INSERTED)\n\n**Goal:** [Urgent work - to be planned]\n**Requirements**: TBD\n**Depends on:** Phase ${afterPhase}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd-plan-phase ${decimalPhase} to break down)\n`;
+    const insertHeading = bracketPrefix ? `${bracketPrefix} ${decimalPhase}` : `Phase ${decimalPhase}`;
+    const insertDependsOn = bracketPrefix ? `${afterPhase}` : `Phase ${afterPhase}`;
+    const phaseEntry = `\n### ${insertHeading}: ${description} (INSERTED)\n\n**Goal:** [Urgent work - to be planned]\n**Requirements**: TBD\n**Depends on:** ${insertDependsOn}\n**Plans:** 0 plans\n\nPlans:\n- [ ] TBD (run /gsd-plan-phase ${decimalPhase} to break down)\n`;
 
-    // Insert after the target phase section
-    const headerPattern = new RegExp(`(#{2,4}\\s*Phase\\s+0*${afterPhaseEscaped}:[^\\n]*\\n)`, 'i');
+    // Insert after the target phase section (bracket-tolerant header + next-phase
+    // detection — same alternation as the validation pattern above).
+    const headerPattern = new RegExp(`(#{2,4}\\s*${HEADING_PREFIX}0*${afterPhaseEscaped}:[^\\n]*\\n)`, 'i');
     const headerMatch = rawContent.match(headerPattern);
     if (!headerMatch) {
       throw new GSDError(`Could not find Phase ${afterPhase} header`, ErrorClassification.Execution);
@@ -428,7 +443,7 @@ export const phaseInsert: QueryHandler = async (args, projectDir, workstream) =>
 
     const headerIdx = rawContent.indexOf(headerMatch[0]);
     const afterHeader = rawContent.slice(headerIdx + headerMatch[0].length);
-    const nextPhaseMatch = afterHeader.match(/\n#{2,4}\s+Phase\s+\d/i);
+    const nextPhaseMatch = afterHeader.match(new RegExp(`\\n#{2,4}\\s+${HEADING_PREFIX}\\d`, 'i'));
 
     let insertIdx: number;
     if (nextPhaseMatch && nextPhaseMatch.index !== undefined) {
