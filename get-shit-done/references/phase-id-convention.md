@@ -130,3 +130,46 @@ into `[GSD.02]`, leaving the token with only phase-levels (dots) and one plan
 The bracket also removes the semver-ambiguity that the D-20 hyphen flip was
 navigating (`Phase 10.01` reads as a version number). With the milestone lifted
 out, the token no longer leads with the milestone integer.
+
+---
+
+## Read & Emit Hardening (GSD-02.02)
+
+The grammar above is the contract; this section records how the SDK enforces it
+on both the read and emit sides. **It does not change the grammar.**
+
+**Read side.** Every SDK dir-scanner and ROADMAP heading-scanner is bracket-aware
+via the centralized `PHASE_DIR_TOKEN_RE` + `roadmapHeadingPhaseRe()` helpers
+(`sdk/src/query/helpers.ts`) — they strip the optional `{PROJECT}.{MM}-` on-disk
+prefix and tolerate headings that drop the literal word "Phase". This covers
+`next-decimal` (finding #4), `validate.consistency`/`validate.health` (finding
+#5), and the ~12 sibling dir-scanners routed through the helper (read-path sweep
+C1–C5): verify, progress, audit-open, uat, init, phase-lifecycle, state-mutation.
+
+**Emit side.** `phase.add`, `phase.insert`, and `phase.remove` emit bracket form
+**gated on `config.phase_id_convention === 'bracket'`** (NOT on `project_code`
+presence). A legacy repo that merely set a `project_code` keeps legacy emit;
+only an opted-in bracket repo emits bracket dirs/headings. Emit forms:
+
+- dir prefix `{PROJECT}.{MM}-` (milestone from `STATE.md` `milestone:`)
+- heading `### [{PROJECT}.{MM}] {N}:` — no "Phase" word
+- `**Depends on:** {N}` — no "Phase" word
+
+**`phase.remove` scope (deliberate).** On a bracket repo, removal + renumber are
+**scoped to the removed phase's milestone** (its bracket prefix): the section is
+removed, headings `### [{PROJECT}.{MM}] {N}:` are renumbered, and on-disk dirs are
+renumbered — all confined to that one milestone, so a same-numbered phase in
+another milestone is never touched. Bare-number ROADMAP references (plan-id
+checkboxes, table rows, inline "Phase N", bare-number `Depends on`) are **not**
+rewritten on bracket repos: those numbers are milestone-ambiguous across the
+document, and the bracket model carries renumber semantics in the heading prefix,
+not in bare numbers. Legacy repos keep the full prefixless behavior unchanged.
+
+**SDK-leads-CJS.** Per ADR-3524 the SDK owns behavior and the legacy
+`get-shit-done/bin/lib/core.cjs` is being retired. The CJS dir-scanners remain
+bracket-blind; where this surfaces in golden parity (e.g. `progress` →
+`phases[].number`/`name`), the SDK leads and the parity check is relaxed on those
+fields rather than mirroring the fix into the dying CJS or reverting the correct
+SDK behavior. The CJS `phase.cjs` emit templates gate on `project_code` rather
+than convention — a latent bug the SDK does not inherit (flagged for CJS cleanup
+or retirement, not fixed here).
