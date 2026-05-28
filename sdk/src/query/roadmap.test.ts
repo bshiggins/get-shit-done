@@ -1164,6 +1164,25 @@ describe('extractPhasesFromSection', () => {
   it('returns empty array when section has no phase headings', () => {
     expect(extractPhasesFromSection('no phases here\njust prose.')).toEqual([]);
   });
+
+  // GSD.02-03 Task 7: bracket-model headings (### [PROJECT.MM] N:, no "Phase" word).
+  it('parses bracket-model headings and stops the body at the next bracket heading', () => {
+    const section = [
+      '',
+      '### [GSD.02] 4: Read-Path Completion',
+      '**Goal**: Finish the SDK port.',
+      '**Depends on**: 3',
+      '',
+      '### [GSD.02] 5: Next Thing',
+      '**Goal**: Something else.',
+      '',
+    ].join('\n');
+    const phases = extractPhasesFromSection(section);
+    expect(phases).toEqual([
+      { number: '4', name: 'Read-Path Completion', goal: 'Finish the SDK port.', depends_on: '3' },
+      { number: '5', name: 'Next Thing', goal: 'Something else.', depends_on: null },
+    ]);
+  });
 });
 
 describe('extractNextMilestoneSection', () => {
