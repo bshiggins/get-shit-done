@@ -44,8 +44,8 @@ Phase path regex: `\d+(\.\d+)?` — subphases are optional.
 ## Display Form
 
 ```
-[CK.02] 02.02-00     # full phase + subphase + plan
-[CK.02] 02-00        # no subphase (bare phase + plan)
+[CK.02] 02.02-01     # full phase + subphase + plan
+[CK.02] 02-01        # no subphase (bare phase + plan)
 [CK.02] 02.02        # phase reference (no plan suffix)
 ```
 
@@ -62,10 +62,10 @@ and centralized (2 sites). Therefore: **no brackets on disk.**
 
 | Surface | Form | Example |
 |---------|------|---------|
-| Display / human-canonical | `[{project}.{milestone}] {phase}[.{subphase}][-{plan}]` | `[CK.02] 02.02-00` |
+| Display / human-canonical | `[{project}.{milestone}] {phase}[.{subphase}][-{plan}]` | `[CK.02] 02.02-01` |
 | Directory | `{project}.{milestone}-{phase}[.{subphase}]-{slug}/` | `CK.02-02.02-some-feature/` |
-| Plan file | `{phase}[.{subphase}]-{plan}-PLAN.md` | `02.02-00-PLAN.md` |
-| Summary file | `{phase}[.{subphase}]-{plan}-SUMMARY.md` | `02.02-00-SUMMARY.md` |
+| Plan file | `{phase}[.{subphase}]-{plan}-PLAN.md` | `02.02-01-PLAN.md` |
+| Summary file | `{phase}[.{subphase}]-{plan}-SUMMARY.md` | `02.02-01-SUMMARY.md` |
 
 The milestone is in the **directory prefix** (not the filename). Plan files use only
 the all-dot phase token + plan index — the milestone is unambiguous from the directory
@@ -90,8 +90,8 @@ the discovery path is bracket-agnostic.
 The subphase segment `.NN` is optional. Both forms are legal:
 
 ```
-[CK.02] 02-00        # phase 02, no subphase, plan 00
-[CK.02] 02.02-00     # phase 02, subphase 02, plan 00
+[CK.02] 02-01        # phase 02, no subphase, plan 01
+[CK.02] 02.02-01     # phase 02, subphase 02, plan 01
 ```
 
 On disk:
