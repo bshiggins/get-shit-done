@@ -381,6 +381,18 @@ export interface QueuedPhase {
 }
 
 /**
+ * Heading prefix that immediately precedes a phase number, tolerating all three
+ * historical forms (GSD.02-03 — read-path bracket support):
+ *   `Phase 3:`            legacy
+ *   `[GSD] Phase 2.01:`   D-20 transitional (bracket prefix + "Phase" word)
+ *   `[GSD.02] 3:`         bracket model — bracket token, NO "Phase" word
+ * Non-capturing, so it never shifts the capture-group indices of the regexes
+ * that embed it. Bracket content is bracket-strict (`[^\]]+`, no nesting),
+ * matching the loose form already used by searchPhaseInContent (phase 2.01 D-03).
+ */
+const PHASE_HEADING_PREFIX = String.raw`(?:\[[^\]]+\]\s*(?:Phase\s+)?|Phase\s+)`;
+
+/**
  * Extract phase entries from an arbitrary ROADMAP milestone section.
  *
  * Parses `#### Phase N: Name` / `### Phase N: Name` / `## Phase N: Name`
@@ -389,7 +401,10 @@ export interface QueuedPhase {
  * `initManager` to populate `queued_phases` (#2497).
  */
 export function extractPhasesFromSection(section: string): QueuedPhase[] {
-  const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
+  const phasePattern = new RegExp(
+    String.raw`#{2,4}\s*` + PHASE_HEADING_PREFIX + String.raw`(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)`,
+    'gi',
+  );
   const phases: QueuedPhase[] = [];
   let m: RegExpExecArray | null;
   while ((m = phasePattern.exec(section)) !== null) {
@@ -397,7 +412,9 @@ export function extractPhasesFromSection(section: string): QueuedPhase[] {
     const phaseName = m[2].replace(/\(INSERTED\)/i, '').trim();
     const sectionStart = m.index;
     const rest = section.slice(sectionStart);
-    const nextHeader = rest.match(/\n#{2,4}\s+Phase\s+\d/i);
+    const nextHeader = rest.match(
+      new RegExp(String.raw`\n#{2,4}\s+` + PHASE_HEADING_PREFIX + String.raw`\d`, 'i'),
+    );
     const end = nextHeader ? sectionStart + (nextHeader.index ?? 0) : section.length;
     const body = section.slice(sectionStart, end);
     const goalMatch = body.match(/\*\*Goal(?::\*\*|\*\*:)\s*([^\n]+)/i);
@@ -490,13 +507,12 @@ export async function extractNextMilestoneSection(
  * Port of searchPhaseInContent from roadmap.cjs lines 14-73.
  */
 function searchPhaseInContent(content: string, escapedPhase: string, phaseNum: string): PhaseSection | null {
-  // Match "## Phase X:", "### Phase X:", or "#### Phase X:" with optional name.
-  // The optional `(?:\[[^\]]+\]\s*)?` group tolerates a `[bracket-token] `
-  // prefix between the heading hashes and "Phase" (e.g. `### [GSD] Phase 2.01:`),
-  // per phase 2.01 D-03. Character class `[^\]]+` is bracket-strict (no nesting),
-  // bounded, and non-capturing — does not affect existing captures.
+  // Match "Phase X:", "[GSD] Phase X:", or the bracket-model "[GSD.02] X:"
+  // (no "Phase" word) at heading level ## / ### / ####. PHASE_HEADING_PREFIX
+  // tolerates all three forms (GSD.02-03). Non-capturing prefix — does not
+  // affect the name capture group.
   const phasePattern = new RegExp(
-    `#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*)?Phase\\s+${escapedPhase}:\\s*([^\\n]+)`,
+    String.raw`#{2,4}\s*` + PHASE_HEADING_PREFIX + escapedPhase + String.raw`:\s*([^\n]+)`,
     'i'
   );
   const headerMatch = content.match(phasePattern);
@@ -504,7 +520,7 @@ function searchPhaseInContent(content: string, escapedPhase: string, phaseNum: s
   if (!headerMatch) {
     // Fallback: check if phase exists in summary list but missing detail section
     const checklistPattern = new RegExp(
-      `-\\s*\\[[ x]\\]\\s*\\*\\*Phase\\s+${escapedPhase}:\\s*([^*]+)\\*\\*`,
+      String.raw`-\s*\[[ x]\]\s*\*\*` + PHASE_HEADING_PREFIX + escapedPhase + String.raw`:\s*([^*]+)\*\*`,
       'i'
     );
     const checklistMatch = content.match(checklistPattern);
@@ -527,7 +543,9 @@ function searchPhaseInContent(content: string, escapedPhase: string, phaseNum: s
 
   // Find the end of this section (next ## or ### phase header, or end of file)
   const restOfContent = content.slice(headerIndex);
-  const nextHeaderMatch = restOfContent.match(/\n#{2,4}\s+Phase\s+\d/i);
+  const nextHeaderMatch = restOfContent.match(
+    new RegExp(String.raw`\n#{2,4}\s+` + PHASE_HEADING_PREFIX + String.raw`\d`, 'i'),
+  );
   const sectionEnd = nextHeaderMatch
     ? headerIndex + nextHeaderMatch.index!
     : content.length;

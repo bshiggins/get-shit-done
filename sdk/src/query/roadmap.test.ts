@@ -955,6 +955,61 @@ describe('roadmapGetPhase', () => {
     expect(data.phase_name).toBe('Polish');
     expect(data.goal).toBe('Add polish.');
   });
+
+  // ─── GSD.02-03: bracket-model read path ───
+  // The bracket model drops the word "Phase" from headings
+  // (### [GSD.02] 3: Name). The locators historically mandated literal
+  // `Phase\s+`, so roadmapGetPhase returned {found:false} for every bracket
+  // heading — bricking first-touch reads on the now-default bracket scaffold.
+  it('GSD.02-03: resolves a bracket-model heading (### [PROJECT.MM] N:, no "Phase" word)', async () => {
+    const roadmap = `# Roadmap
+
+## v2.0: Bracket Milestone
+
+### [GSD.02] 3: Bracket Native Phase
+
+**Goal:** Make GSD bracket-native.
+
+**Success Criteria**:
+1. Bracket headings resolve
+2. Tests pass
+
+### [GSD.02] 4: Next Phase
+
+**Goal:** Something else.
+`;
+    const state = `---\nmilestone: v2.0\n---\n# State\n`;
+    await writeFile(join(tmpDir, '.planning', 'STATE.md'), state);
+    await writeFile(join(tmpDir, '.planning', 'ROADMAP.md'), roadmap);
+
+    const result = await roadmapGetPhase(['3'], tmpDir);
+    const data = result.data as Record<string, unknown>;
+    expect(data.found).toBe(true);
+    expect(data.phase_number).toBe('3');
+    expect(data.phase_name).toBe('Bracket Native Phase');
+    expect(data.goal).toBe('Make GSD bracket-native.');
+    // Body must stop at the next bracket heading (boundary detection).
+    expect(data.section).not.toContain('Next Phase');
+  });
+
+  it('GSD.02-03: still resolves legacy "### Phase N:" headings (no regression)', async () => {
+    const roadmap = `# Roadmap
+
+## v2.0: Legacy Milestone
+
+### Phase 3: Legacy Phase
+
+**Goal:** Legacy still works.
+`;
+    const state = `---\nmilestone: v2.0\n---\n# State\n`;
+    await writeFile(join(tmpDir, '.planning', 'STATE.md'), state);
+    await writeFile(join(tmpDir, '.planning', 'ROADMAP.md'), roadmap);
+
+    const result = await roadmapGetPhase(['3'], tmpDir);
+    const data = result.data as Record<string, unknown>;
+    expect(data.found).toBe(true);
+    expect(data.phase_name).toBe('Legacy Phase');
+  });
 });
 
 // ─── roadmapAnalyze ───────────────────────────────────────────────────────
