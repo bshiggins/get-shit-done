@@ -458,7 +458,7 @@ gsd-sdk query commit "docs: define milestone v[X.Y] requirements" --files .plann
 ```
 
 **Starting phase number:**
-- If `--reset-phase-numbers` is active, start at **Phase 1**
+- If `--reset-phase-numbers` is active, start at phase **1**
 - Otherwise, continue from the previous milestone's last phase number (v1.0 ended at phase 5 → v1.1 starts at phase 6)
 
 ```text

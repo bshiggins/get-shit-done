@@ -217,7 +217,7 @@ overrides:
     accepted_at: "2026-04-04T15:30:00Z"
 ---
 
-## Phase 3: API Layer — Verification
+## [{PROJECT}.{MM}] 3: API Layer — Verification
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|

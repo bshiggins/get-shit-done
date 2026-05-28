@@ -117,7 +117,7 @@ Choice [S]:
 **If the user chooses "Continue and defer" (C):**
 1. For each incomplete item, create a backlog entry in `ROADMAP.md` under `## Backlog` using the existing `999.x` numbering scheme:
 ```markdown
-### Phase 999.{N}: Follow-up — Phase {src} incomplete plans (BACKLOG)
+### [{PROJECT}.{MM}] 999.{N}: Follow-up — phase {src} incomplete plans (BACKLOG)
 
 **Goal:** Resolve plans that ran without producing summaries during Phase {src} execution
 **Source phase:** {src}

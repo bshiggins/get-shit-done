@@ -670,7 +670,7 @@ When `cross_project_consistent` is false, the summary must describe the split:
 
 The rating field should reflect the **dominant** pattern (most evidence). The summary describes the nuance.
 
-### Phase 3 Resolution
+### Resolution at Phase 3 (Orchestration)
 
 Context-dependent splits are resolved during Phase 3 orchestration. The orchestrator presents the split to the developer and asks which pattern represents their general preference. Until resolved, Claude uses the dominant pattern with awareness of the context-dependent variation.
 

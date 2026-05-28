@@ -101,7 +101,7 @@ Read ROADMAP.md for phase goal. Read VERIFICATION.md for verification status.
 ```markdown
 ## Summary
 
-**Phase {N}: {Name}**
+**[{PROJECT}.{MM}] {N}: {Name}**
 **Goal:** {goal from ROADMAP.md}
 **Status:** Verified ✓
 

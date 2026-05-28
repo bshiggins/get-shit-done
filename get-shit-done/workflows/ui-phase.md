@@ -277,7 +277,7 @@ Display:
  GSD ► UI-SPEC READY ✓
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-**Phase {N}: {Name}** — UI design contract approved
+**[{PROJECT}.{MM}] {N}: {Name}** — UI design contract approved
 
 Dimensions: 6/6 passed
 {If any FLAGs: "Recommendations: {N} (non-blocking)"}

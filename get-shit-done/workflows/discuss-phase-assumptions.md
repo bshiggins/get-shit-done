@@ -344,7 +344,7 @@ Display all assumptions grouped by area with confidence badges.
 **Format for display:**
 
 ```
-## Phase {PHASE}: {phase_name} — Assumptions
+## [{PROJECT}.{MM}] {PHASE}: {phase_name} — Assumptions
 
 Based on codebase analysis, here's what I'd go with:
 

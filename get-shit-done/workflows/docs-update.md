@@ -826,7 +826,7 @@ Extract `canonical_queue` (items with `status: "completed"`) and `review_queue` 
 
 **Skip condition:** If `--verify-only` is present in `$ARGUMENTS`, this step was already handled by `verify_only_report` (early exit). Skip.
 
-**Phase 1: Verify canonical docs (generated/updated docs)**
+**Step 1: Verify canonical docs (generated/updated docs)**
 
 For each doc in `canonical_queue` that was successfully written to disk:
 
@@ -842,7 +842,7 @@ For each doc in `canonical_queue` that was successfully written to disk:
 
 3. Update the manifest: set `status: "verified"` for each canonical doc processed.
 
-**Phase 2: Verify non-canonical docs (existing hand-written docs)**
+**Step 2: Verify non-canonical docs (existing hand-written docs)**
 
 This is NOT optional. Every doc in `review_queue` MUST be verified.
 
@@ -854,7 +854,7 @@ For each doc in `review_queue` from the manifest:
 
 Non-canonical docs with failures ARE eligible for the fix_loop. When a non-canonical doc has `claims_failed > 0`, dispatch it to gsd-doc-writer in `fix` mode with the failures array — the writer's fix mode does surgical corrections on specific lines regardless of doc type (no template needed). The writer MUST NOT restructure, rephrase, or reformat any content beyond the failing claims.
 
-**Phase 3: Present combined verification summary**
+**Step 3: Present combined verification summary**
 
 Collect ALL results (canonical + non-canonical) into a single `verification_results` array:
 

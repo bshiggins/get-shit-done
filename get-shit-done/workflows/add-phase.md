@@ -85,7 +85,7 @@ Roadmap updated: .planning/ROADMAP.md
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
-**Phase {N}: {description}**
+**[${PROJECT_CODE}.{MM}] {N}: {description}**
 
 `/clear` then:
 

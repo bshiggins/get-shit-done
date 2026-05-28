@@ -234,7 +234,7 @@ Wait for confirmation. If the user says `n`, exit without writing.
 <step name="write_updated_phase">
 Write the updated phase back in place in ROADMAP.md.
 
-Read the full ROADMAP.md content, locate the phase section by its header (`## Phase {N}:` or `### Phase {N}:`), and replace exactly the old section text with the new section text. All content before and after the section (including other phases, milestone headers, and the summary checklist) must be left unchanged.
+Read the full ROADMAP.md content, locate the phase section by its heading — the bracket form `## [{PROJECT}.{MM}] {N}:` or `### [{PROJECT}.{MM}] {N}:` (on un-migrated legacy repos the heading instead leads with the literal word "Phase" before the number); match by the phase number {N}. Replace exactly the old section text with the new section text. All content before and after the section (including other phases, milestone headers, and the summary checklist) must be left unchanged.
 
 After writing ROADMAP.md, update STATE.md Roadmap Evolution:
 

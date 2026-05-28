@@ -1675,7 +1675,7 @@ Output this markdown directly (not as a code block):
  ${PHASE_LABEL} PLANNED ✓
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-**Phase {X}: {Name}** — {N} plan(s) in {M} wave(s)
+**[{PROJECT}.{MM}] {X}: {Name}** — {N} plan(s) in {M} wave(s)
 
 | Wave | Plans | What it builds |
 |------|-------|----------------|

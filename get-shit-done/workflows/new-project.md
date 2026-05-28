@@ -1197,7 +1197,7 @@ Display stage banner:
 Example MVP-mode emit for Phase 1:
 
 ```markdown
-### Phase 1: [Name]
+### [{PROJECT}.01] 1: [Name]
 **Goal:** [Goal]
 **Mode:** mvp
 **Success Criteria**:
@@ -1267,7 +1267,7 @@ Read the created ROADMAP.md and present it nicely inline:
 
 ### Phase Details
 
-**Phase 1: [Name]**
+**[{PROJECT}.01] 1: [Name]**
 Goal: [goal]
 Requirements: [REQ-IDs]
 Success criteria:
@@ -1275,7 +1275,7 @@ Success criteria:
 2. [criterion]
 3. [criterion]
 
-**Phase 2: [Name]**
+**[{PROJECT}.01] 2: [Name]**
 Goal: [goal]
 Requirements: [REQ-IDs]
 Success criteria:
@@ -1395,7 +1395,7 @@ PHASE1_HAS_UI=$(echo "$PHASE1_SECTION" | grep -qi "UI hint.*yes" && echo "true" 
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
-**Phase 1: [Phase Name]** — [Goal from ROADMAP.md]
+**[${PROJECT_CODE}.01] 1: [Phase Name]** — [Goal from ROADMAP.md]
 
 /clear then:
 
@@ -1417,7 +1417,7 @@ PHASE1_HAS_UI=$(echo "$PHASE1_SECTION" | grep -qi "UI hint.*yes" && echo "true" 
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
-**Phase 1: [Phase Name]** — [Goal from ROADMAP.md]
+**[${PROJECT_CODE}.01] 1: [Phase Name]** — [Goal from ROADMAP.md]
 
 /clear then:
 

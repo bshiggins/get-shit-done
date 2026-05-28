@@ -81,7 +81,7 @@ Add note that this is the last plan and what comes after:
 
 **After this completes:**
 - Phase 2 → Phase 3 transition
-- Next: **Phase 3: Core Features** — User dashboard and settings
+- Next: **[${PROJECT_CODE}.01] 3: Core Features** — User dashboard and settings
 
 ---
 ```
@@ -93,7 +93,7 @@ Add note that this is the last plan and what comes after:
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
-**Phase 2: Authentication** — JWT login flow with refresh tokens
+**[${PROJECT_CODE}.01] 2: Authentication** — JWT login flow with refresh tokens
 
 `/clear` then:
 
@@ -122,7 +122,7 @@ Show completion status before next action:
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
-**Phase 3: Core Features** — User dashboard, settings, and data export
+**[${PROJECT_CODE}.01] 3: Core Features** — User dashboard, settings, and data export
 
 `/clear` then:
 
@@ -147,7 +147,7 @@ When there's no clear primary action:
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
-**Phase 3: Core Features** — User dashboard, settings, and data export
+**[${PROJECT_CODE}.01] 3: Core Features** — User dashboard, settings, and data export
 
 `/clear` then one of:
 
@@ -185,11 +185,11 @@ All 4 phases shipped
 ### For phases (from ROADMAP.md):
 
 ```markdown
-### Phase 2: Authentication
+### [${PROJECT_CODE}.01] 2: Authentication
 **Goal**: JWT login flow with refresh tokens
 ```
 
-Extract: `**Phase 2: Authentication** — JWT login flow with refresh tokens`
+Extract: `**[${PROJECT_CODE}.01] 2: Authentication** — JWT login flow with refresh tokens`
 
 ### For plans (from ROADMAP.md):
 

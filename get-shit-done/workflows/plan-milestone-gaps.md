@@ -81,13 +81,13 @@ New phases continue from there:
 
 ### Proposed Phases
 
-**Phase {N}: {Name}**
+**[{PROJECT}.{MM}] {N}: {Name}**
 Closes:
 - {REQ-ID}: {description}
 - Integration: {from} → {to}
 Tasks: {count}
 
-**Phase {N+1}: {Name}**
+**[{PROJECT}.{MM}] {N+1}: {Name}**
 Closes:
 - {REQ-ID}: {description}
 - Flow: {flow name}
@@ -113,12 +113,12 @@ Wait for user confirmation.
 Add new phases to current milestone:
 
 ```markdown
-### Phase {N}: {Name}
+### [{PROJECT}.{MM}] {N}: {Name}
 **Goal:** {derived from gaps being closed}
 **Requirements:** {REQ-IDs being satisfied}
 **Gap Closure:** Closes gaps from audit
 
-### Phase {N+1}: {Name}
+### [{PROJECT}.{MM}] {N+1}: {Name}
 ...
 ```
 

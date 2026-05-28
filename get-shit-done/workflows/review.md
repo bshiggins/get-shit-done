@@ -135,7 +135,7 @@ Provide structured feedback on plan quality, completeness, and risks.
 ## Project Context
 {first 80 lines of PROJECT.md}
 
-## Phase {N}: {phase name}
+## [{PROJECT}.{MM}] {N}: {phase name}
 ### Roadmap Section
 {roadmap phase section}
 

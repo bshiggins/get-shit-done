@@ -328,7 +328,7 @@ Report:
 ```
 ## Execution Plan
 
-**Phase {X}: {Name}** — {total_plans} matching plans across {wave_count} wave(s)
+**[{PROJECT}.{MM}] {X}: {Name}** — {total_plans} matching plans across {wave_count} wave(s)
 
 {If WAVE_FILTER is set: `Wave filter active: executing only Wave {WAVE_FILTER}`.}
 
@@ -1088,7 +1088,7 @@ When executor returns a checkpoint AND `AUTO_MODE` is `true`:
 After all waves:
 
 ```markdown
-## Phase {X}: {Name} Execution Complete
+## [{PROJECT}.{MM}] {X}: {Name} Execution Complete
 
 **Waves:** {N} | **Plans:** {M}/{total} complete
 

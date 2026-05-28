@@ -111,7 +111,7 @@ Project state updated: .planning/STATE.md
 
 ## Next Up
 
-**Phase {decimal_phase}: {description}** -- urgent insertion
+**[{PROJECT}.{MM}] {decimal_phase}: {description}** -- urgent insertion
 
 `/clear` then:
 

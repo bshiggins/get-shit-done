@@ -313,7 +313,7 @@ All requirements met. No critical blockers. Accumulated tech debt needs review.
 ### Tech Debt by Phase
 
 {For each phase with debt:}
-**Phase {X}: {name}**
+**[{PROJECT}.{MM}] {X}: {name}**
 - {item 1}
 - {item 2}
 

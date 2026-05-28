@@ -126,7 +126,7 @@ Display score summary:
  GSD ► UI AUDIT COMPLETE ✓
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-**Phase {N}: {Name}** — Overall: {score}/24
+**[{PROJECT}.{MM}] {N}: {Name}** — Overall: {score}/24
 
 | Pillar | Score |
 |--------|-------|

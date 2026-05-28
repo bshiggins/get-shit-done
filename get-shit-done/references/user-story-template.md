@@ -24,13 +24,13 @@ The full user story replaces the existing `**Goal:**` line in the phase section:
 
 **Before:**
 ```
-### Phase 1: User Auth MVP
+### [{PROJECT}.01] 1: User Auth MVP
 **Goal:** Users can register and log in
 ```
 
 **After:**
 ```
-### Phase 1: User Auth MVP
+### [{PROJECT}.01] 1: User Auth MVP
 **Goal:** As a new user, I want to register and log in, so that I can access my dashboard.
 **Mode:** mvp
 ```
