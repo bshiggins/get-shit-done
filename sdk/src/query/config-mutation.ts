@@ -482,6 +482,11 @@ export const configNewProject: QueryHandler = async (args, projectDir, workstrea
     },
     project_code: null,
     phase_naming: 'sequential',
+    // GSD.02-03: new projects are bracket-native. Written into the NEW-project
+    // config only — the global schema default stays null, so existing legacy
+    // repos (which never had this field written) are unaffected. globalDefaults
+    // and userChoices still override via the merge order below.
+    phase_id_convention: 'bracket',
     agent_skills: {},
     features: {},
   };

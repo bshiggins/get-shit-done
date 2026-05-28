@@ -478,6 +478,27 @@ describe('configNewProject', () => {
     expect(raw.commit_docs).toBe(true);
   });
 
+  it('writes phase_id_convention: bracket for new projects (GSD.02-03 — bracket-native)', async () => {
+    const { configNewProject } = await import('./config-mutation.js');
+    const result = await configNewProject([], tmpDir);
+    expect((result.data as { created: boolean }).created).toBe(true);
+
+    const raw = JSON.parse(await readFile(join(tmpDir, '.planning', 'config.json'), 'utf-8'));
+    // New projects are bracket-native. Existing legacy repos (no config write)
+    // are unaffected — the global schema default stays null.
+    expect(raw.phase_id_convention).toBe('bracket');
+  });
+
+  it('lets userChoices override phase_id_convention (merge order preserved)', async () => {
+    const { configNewProject } = await import('./config-mutation.js');
+    const choices = JSON.stringify({ phase_id_convention: null });
+    const result = await configNewProject([choices], tmpDir);
+    expect((result.data as { created: boolean }).created).toBe(true);
+
+    const raw = JSON.parse(await readFile(join(tmpDir, '.planning', 'config.json'), 'utf-8'));
+    expect(raw.phase_id_convention).toBeNull();
+  });
+
   it('merges user choices', async () => {
     const { configNewProject } = await import('./config-mutation.js');
     const choices = JSON.stringify({ model_profile: 'quality', commit_docs: true });
