@@ -13,20 +13,26 @@ Template for `.planning/ROADMAP.md`.
 
 ## Phases
 
-**Phase Numbering:**
-- Integer phases (1, 2, 3): Planned milestone work
-- Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
+**Phase Numbering (bracket model):**
+- Detail/summary headings carry the bracket token `[{PROJECT}.{MM}]` — project
+  code + zero-padded milestone — then the phase number, with no "Phase" word:
+  `### [{PROJECT}.01] 1: [Name]`. {PROJECT} and the milestone are filled at
+  project creation (milestone `01`); later milestones increment the bracket
+  (`[{PROJECT}.02]`, …).
+- Integer phases (1, 2, 3): planned milestone work.
+- Subphases (2.1, 2.2): genuine decomposition / urgent insertions (marked
+  INSERTED), appearing between their surrounding integers in numeric order.
 
-Decimal phases appear between their surrounding integers in numeric order.
+See `references/phase-id-convention.md` for the full grammar.
 
-- [ ] **Phase 1: [Name]** - [One-line description]
-- [ ] **Phase 2: [Name]** - [One-line description]
-- [ ] **Phase 3: [Name]** - [One-line description]
-- [ ] **Phase 4: [Name]** - [One-line description]
+- [ ] **[{PROJECT}.01] 1: [Name]** - [One-line description]
+- [ ] **[{PROJECT}.01] 2: [Name]** - [One-line description]
+- [ ] **[{PROJECT}.01] 3: [Name]** - [One-line description]
+- [ ] **[{PROJECT}.01] 4: [Name]** - [One-line description]
 
 ## Phase Details
 
-### Phase 1: [Name]
+### [{PROJECT}.01] 1: [Name]
 **Goal**: [What this phase delivers]
 **Depends on**: Nothing (first phase)
 **Requirements**: [REQ-01, REQ-02, REQ-03]  <!-- brackets optional, parser handles both formats -->
@@ -41,9 +47,9 @@ Plans:
 - [ ] 01-02: [Brief description of second plan]
 - [ ] 01-03: [Brief description of third plan]
 
-### Phase 2: [Name]
+### [{PROJECT}.01] 2: [Name]
 **Goal**: [What this phase delivers]
-**Depends on**: Phase 1
+**Depends on**: 1
 **Requirements**: [REQ-04, REQ-05]
 **Success Criteria** (what must be TRUE):
   1. [Observable behavior from user perspective]
@@ -54,9 +60,9 @@ Plans:
 - [ ] 02-01: [Brief description]
 - [ ] 02-02: [Brief description]
 
-### Phase 2.1: Critical Fix (INSERTED)
+### [{PROJECT}.01] 2.1: Critical Fix (INSERTED)
 **Goal**: [Urgent work inserted between phases]
-**Depends on**: Phase 2
+**Depends on**: 2
 **Success Criteria** (what must be TRUE):
   1. [What the fix achieves]
 **Plans**: 1 plan
@@ -64,9 +70,9 @@ Plans:
 Plans:
 - [ ] 02.1-01: [Description]
 
-### Phase 3: [Name]
+### [{PROJECT}.01] 3: [Name]
 **Goal**: [What this phase delivers]
-**Depends on**: Phase 2
+**Depends on**: 2
 **Requirements**: [REQ-06, REQ-07, REQ-08]
 **Success Criteria** (what must be TRUE):
   1. [Observable behavior from user perspective]
@@ -78,17 +84,14 @@ Plans:
 - [ ] 03-01: [Brief description]
 - [ ] 03-02: [Brief description]
 
-### Phase 4: [Name]
+### [{PROJECT}.01] 4: [Name]
 **Goal**: [What this phase delivers]
-**Depends on**: Phase 3
+**Depends on**: 3
 **Requirements**: [REQ-09, REQ-10]
 **Success Criteria** (what must be TRUE):
   1. [Observable behavior from user perspective]
   2. [Observable behavior from user perspective]
 **Plans**: [Number of plans]
-
-Plans:
-- [ ] 04-01: [Brief description]
 
 ## Progress
 
@@ -151,7 +154,7 @@ After completing first milestone, reorganize with milestone groupings:
 <details>
 <summary>✅ v1.0 MVP (Phases 1-4) - SHIPPED YYYY-MM-DD</summary>
 
-### Phase 1: [Name]
+### [{PROJECT}.01] 1: [Name]
 **Goal**: [What this phase delivers]
 **Plans**: 3 plans
 
@@ -168,9 +171,9 @@ Plans:
 
 **Milestone Goal:** [What v1.1 delivers]
 
-#### Phase 5: [Name]
+#### [{PROJECT}.02] 5: [Name]
 **Goal**: [What this phase delivers]
-**Depends on**: Phase 4
+**Depends on**: 4
 **Plans**: 2 plans
 
 Plans:
@@ -200,3 +203,4 @@ Plans:
 - Current/future milestones expanded
 - Continuous phase numbering (01-99)
 - Progress table includes milestone column
+```

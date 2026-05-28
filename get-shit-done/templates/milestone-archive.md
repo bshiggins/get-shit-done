@@ -20,9 +20,11 @@ This template is used by the complete-milestone workflow to create archive files
 
 {{PHASES_SECTION}}
 
-[For each phase in this milestone, include:]
+[For each phase in this milestone, include. Headings use the bracket token —
+`{{PROJECT}}` is the project code, `{{MM}}` is the zero-padded milestone of this
+archive (e.g. v2.0 → `02`); no "Phase" word. See references/phase-id-convention.md.]
 
-### Phase {{PHASE_NUM}}: {{PHASE_NAME}}
+### [{{PROJECT}}.{{MM}}] {{PHASE_NUM}}: {{PHASE_NAME}}
 
 **Goal**: {{PHASE_GOAL}}
 **Depends on**: {{DEPENDS_ON}}
@@ -39,10 +41,10 @@ Plans:
 
 **For decimal phases, include (INSERTED) marker:**
 
-### Phase 2.1: Critical Security Patch (INSERTED)
+### [{{PROJECT}}.{{MM}}] 2.1: Critical Security Patch (INSERTED)
 
 **Goal**: Fix authentication bypass vulnerability
-**Depends on**: Phase 2
+**Depends on**: 2
 **Plans**: 1 plan
 
 Plans:
