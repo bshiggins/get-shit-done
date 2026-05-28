@@ -28,6 +28,7 @@ import { resolveModel, MODEL_PROFILES } from './config-query.js';
 import { maskIfSecret } from './secrets.js';
 import { findPhase } from './phase.js';
 import { roadmapGetPhase, getMilestoneInfo, extractCurrentMilestone, extractPhasesFromSection } from './roadmap.js';
+import { deriveMilestonePadded } from './state.js';
 import { planningPaths, normalizePhaseName, toPosixPath, resolveAgentsDir, detectRuntime, extractPhaseNumber } from './helpers.js';
 import { generatePhaseSlug, assertSafeProjectCode } from './phase-lifecycle-policy.js';
 import type { QueryHandler } from './utils.js';
@@ -124,15 +125,28 @@ function gitWorktreeInfo(base: string): { inside: boolean; worktreeRoot: string 
  *
  * Returns null when phaseNumber or phaseName cannot be determined.
  */
-function computeExpectedPhaseDirName(
+async function computeExpectedPhaseDirName(
   phaseNumber: string | null,
   phaseName: string | null,
   projectCode: string,
-): string | null {
+  config: GSDConfig,
+  projectDir: string,
+  workstream?: string,
+): Promise<string | null> {
   if (!phaseNumber || !phaseName) return null;
   const paddedNum = normalizePhaseName(phaseNumber);
   const slug = generatePhaseSlug(phaseName);
   if (!slug) return null;
+  // GSD.02-03: convention-aware expected dir. A bracket repo (opted-in
+  // convention AND project_code) expects the milestone-prefixed form
+  // {PROJECT}.{MM}-{NN}-slug, matching what phase.add emits — so the
+  // first-touch / drift-detection expected dir does NOT false-flag a
+  // bracket dir. Gate on the convention (NOT project_code presence), mirroring
+  // the phase-lifecycle EMIT path. Legacy repos keep ${projectCode}-{NN}-slug.
+  if (config.phase_id_convention === 'bracket' && projectCode) {
+    const milestonePadded = await deriveMilestonePadded(projectDir, workstream);
+    return `${projectCode}.${milestonePadded}-${paddedNum}-${slug}`;
+  }
   const prefix = projectCode ? `${projectCode}-` : '';
   return `${prefix}${paddedNum}-${slug}`;
 }
@@ -476,7 +490,7 @@ export const initPlanPhase: QueryHandler = async (args, projectDir, workstream) 
   assertSafeProjectCode(rawProjectCode);
   const expectedPhaseDirName = phaseDir
     ? null // directory already exists — no need to create
-    : computeExpectedPhaseDirName(phaseNumber, phaseName, rawProjectCode);
+    : await computeExpectedPhaseDirName(phaseNumber, phaseName, rawProjectCode, config as GSDConfig, projectDir, workstream);
   const expectedPhaseDir = expectedPhaseDirName
     ? toPosixPath(relative(projectDir, join(paths.phases, expectedPhaseDirName)))
     : null;
@@ -794,7 +808,7 @@ export const initPhaseOp: QueryHandler = async (args, projectDir, workstream) =>
   assertSafeProjectCode(rawProjectCode);
   const expectedPhaseDirName = phaseDir
     ? null // directory already exists — no need to create
-    : computeExpectedPhaseDirName(phaseNumber, phaseName, rawProjectCode);
+    : await computeExpectedPhaseDirName(phaseNumber, phaseName, rawProjectCode, config as GSDConfig, projectDir, workstream);
   const expectedPhaseDir = expectedPhaseDirName
     ? toPosixPath(relative(projectDir, join(paths.phases, expectedPhaseDirName)))
     : null;

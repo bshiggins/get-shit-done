@@ -476,6 +476,57 @@ describe('initPlanPhase', () => {
       expect(data.phase_req_ids).toBe('RV-01, RV-02');
     });
   });
+
+  // GSD.02-03: computeExpectedPhaseDirName must be convention-aware so drift
+  // detection does NOT false-flag bracket-form dirs. On a bracket repo the
+  // first-touch expected dir carries the milestone prefix {PROJECT}.{MM}-,
+  // matching what phase.add emits. The fixture STATE milestone is v3.0 → '03'.
+  describe('expected_phase_dir convention-awareness (GSD.02-03)', () => {
+    async function addRoadmapPhase11() {
+      await writeFile(join(tmpDir, '.planning', 'ROADMAP.md'), [
+        '# Roadmap',
+        '',
+        '## v3.0: SDK-First Migration',
+        '',
+        '### Phase 11: Bracket Native',
+        '',
+        '**Goal:** New phase with no directory yet',
+        '',
+      ].join('\n'));
+    }
+
+    it('bracket repo: expected dir is {PROJECT}.{MM}-{NN}-slug (not flagged as drift)', async () => {
+      await writeFile(join(tmpDir, '.planning', 'config.json'), JSON.stringify({
+        model_profile: 'balanced',
+        commit_docs: false,
+        project_code: 'GSD',
+        phase_id_convention: 'bracket',
+        git: { branching_strategy: 'none' },
+        workflow: { research: true, plan_check: true, verifier: true, nyquist_validation: true },
+      }));
+      await addRoadmapPhase11();
+
+      const result = await initPlanPhase(['11'], tmpDir);
+      const data = result.data as Record<string, unknown>;
+      expect(data.phase_found).toBe(true);
+      expect(data.expected_phase_dir).toBe('.planning/phases/GSD.03-11-bracket-native');
+    });
+
+    it('legacy repo (no convention): expected dir keeps {PROJECT}-{NN}-slug', async () => {
+      await writeFile(join(tmpDir, '.planning', 'config.json'), JSON.stringify({
+        model_profile: 'balanced',
+        commit_docs: false,
+        project_code: 'GSD',
+        git: { branching_strategy: 'none' },
+        workflow: { research: true, plan_check: true, verifier: true, nyquist_validation: true },
+      }));
+      await addRoadmapPhase11();
+
+      const result = await initPlanPhase(['11'], tmpDir);
+      const data = result.data as Record<string, unknown>;
+      expect(data.expected_phase_dir).toBe('.planning/phases/GSD-11-bracket-native');
+    });
+  });
 });
 
 describe('initNewMilestone', () => {
