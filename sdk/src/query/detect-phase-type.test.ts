@@ -47,6 +47,16 @@ describe('detectPhaseType', () => {
     expect((d.frontend_indicators as string[]).length).toBeGreaterThan(0);
   });
 
+  it('sets has_frontend true when BRACKET ROADMAP heading contains UI keyword (GSD.02-04 D-PORT)', async () => {
+    const roadmapContent = `# Project Roadmap\n\n## [GSD.02] 01: UI Dashboard\n\nSome content\n`;
+    await writeFile(join(projectDir, '.planning', 'ROADMAP.md'), roadmapContent, 'utf-8');
+    await mkdir(join(projectDir, '.planning', 'phases', '01-ui-dashboard'), { recursive: true });
+
+    const { data } = await detectPhaseType(['1'], projectDir);
+    const d = data as Record<string, unknown>;
+    expect(d.has_frontend).toBe(true);
+  });
+
   it('sets has_schema true and schema_orm prisma when prisma schema file found', async () => {
     const phaseDir = join(projectDir, '.planning', 'phases', '02-database');
     await mkdir(join(phaseDir, 'prisma'), { recursive: true });

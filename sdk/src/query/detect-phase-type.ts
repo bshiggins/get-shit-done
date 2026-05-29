@@ -29,7 +29,8 @@ async function roadmapHeadingForPhase(projectDir: string, phaseNum: string, work
   } catch {
     return null;
   }
-  const re = new RegExp(`#{2,4}\\s*Phase\\s+${escapeRegex(phaseNum)}\\s*:[^\\n]*`, 'i');
+  // GSD.02-04 D-PORT: bracket-aware heading match (`### [GSD.02] N:` has no "Phase" word).
+  const re = new RegExp(`#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*(?:Phase\\s+)?|Phase\\s+)${escapeRegex(phaseNum)}\\s*:[^\\n]*`, 'i');
   const m = content.match(re);
   return m ? m[0] : null;
 }
