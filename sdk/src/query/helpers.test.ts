@@ -91,6 +91,22 @@ describe('normalizePhaseName', () => {
   it('preserves the subphase suffix on the dir form (GSD.02-04.02)', () => {
     expect(normalizePhaseName('GSD.02-04.02')).toBe('04.02');
   });
+
+  // GSD.02-04 D-IDENT Task 2: bare {MM}-{phase} is ambiguous (collides with the
+  // {phase}-{plan} plan-file notation) — REJECT explicitly, never silently '02'.
+  it('rejects ambiguous bare 02-04 with an explicit disambiguation error', () => {
+    expect(() => normalizePhaseName('02-04')).toThrow(/Ambiguous phase id '02-04'/);
+    // names both valid forms (milestone-qualified + bare active-milestone phase)
+    expect(() => normalizePhaseName('02-04')).toThrow(/milestone-qualified/);
+    expect(() => normalizePhaseName('02-04')).toThrow(/active-milestone phase '04'/);
+  });
+
+  it('does NOT reject dir-shaped or milestone-qualified forms (anchored reject)', () => {
+    // trailing slug fails the end-anchor → legacy path → leading integer
+    expect(normalizePhaseName('02-04-slug')).toBe('02');
+    // project-qualified → Task 1 bracket branch, not the reject
+    expect(normalizePhaseName('GSD.02-04')).toBe('04');
+  });
 });
 
 // ─── comparePhaseNum ────────────────────────────────────────────────────────

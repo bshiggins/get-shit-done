@@ -209,6 +209,19 @@ export function normalizePhaseName(phase: string): string {
   // shared dir-token parser first. The milestone (`02`) lives in the prefix and is
   // intentionally dropped here — callers recover it via getMilestoneFromPhaseId.
   const bracketDir = str.match(/^[A-Z]{1,6}\.\d+-/i);
+  // GSD.02-04 D-IDENT Task 2: a bare two-segment numeric id `{MM}-{phase}` (no
+  // project prefix) is AMBIGUOUS — it collides with the `{phase}-{plan}` plan-file
+  // notation (e.g. `02-04-PLAN.md` = phase 02 / plan 04). Reject explicitly rather
+  // than silently truncating to the leading integer. Anchored both ends so dir-
+  // shaped values (`02-04-slug`) and qualified forms (`GSD.02-04`) are unaffected.
+  const bareMilestonePhase = !bracketDir && /^\d+-\d+(?:\.\d+)*$/.test(str);
+  if (bareMilestonePhase) {
+    const [first, second] = str.split('-', 2);
+    throw new GSDError(
+      `Ambiguous phase id '${str}' - use a milestone-qualified id (e.g. 'GSD.${first}-${second}') or the bare active-milestone phase '${second}'`,
+      ErrorClassification.Validation,
+    );
+  }
   const stripped = bracketDir
     ? extractPhaseToken(str)
     // Strip optional project_code prefix (e.g., 'CK-01' -> '01')
