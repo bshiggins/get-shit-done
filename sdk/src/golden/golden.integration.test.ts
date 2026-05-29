@@ -180,11 +180,36 @@ describe('Golden file tests', () => {
   });
 
   describe('roadmap.analyze', () => {
-    it('SDK JSON matches gsd-tools.cjs', async () => {
-      const gsdOutput = await captureGsdToolsOutput('roadmap', ['analyze'], REPO_ROOT);
+    // GSD.02-04 (SDK-leads-CJS, bracket repos): on a bracket-form `.planning/` the SDK
+    // roadmapAnalyze reads `### [GSD.NN] N:` headings (no "Phase" word, D-PORT) while the
+    // LEGACY `core.cjs` analyze scanner stays bracket-blind and returns a WHOLESALE EMPTY
+    // analysis (phase_count 0, phases []). Because CJS yields nothing here, strict
+    // SDK-vs-CJS parity is both impossible and meaningless — EVERY count diverges, not just
+    // a couple fields (contrast `progress`, where only phases[].number/name diverge). Per
+    // ADR-3524 the SDK owns behavior and the CJS is being retired, so we POSITIVELY assert
+    // the SDK is bracket-correct rather than pin it to a blind reference. Same rationale +
+    // approval basis as the `progress` relaxation (Brandon-approved 2026-05-27; extended to
+    // roadmap.analyze 2026-05-28, GSD.02-04 D-PORT). When the CJS is retired, drop this whole
+    // SDK-leads scaffold. See references/phase-id-convention.md.
+    it('SDK is bracket-correct on a bracket repo (CJS analyze is wholesale bracket-blind — SDK-leads-CJS)', async () => {
+      const gsdOutput = await captureGsdToolsOutput('roadmap', ['analyze'], REPO_ROOT) as Record<string, unknown>;
       const registry = createRegistry();
       const sdkResult = await registry.dispatch('roadmap.analyze', [], REPO_ROOT);
-      expect(sdkResult.data).toEqual(gsdOutput);
+      const sdk = sdkResult.data as Record<string, unknown>;
+
+      // Canary: CJS is bracket-blind here — it parses ZERO phases from the bracket ROADMAP.
+      // (When this stops being 0, the CJS was fixed/retired → revisit this SDK-leads scaffold.)
+      expect(gsdOutput.phase_count).toBe(0);
+
+      // SDK-leads-CJS: the SDK parses the bracket ROADMAP correctly.
+      expect(sdk.phase_count as number).toBeGreaterThan(0);
+      const sdkPhases = sdk.phases as Array<{ number?: unknown }>;
+      expect(sdkPhases.length).toBeGreaterThan(0);
+      for (const p of sdkPhases) {
+        // short numeric phase token, never the raw `GSD.NN-` dir token
+        expect(String(p.number)).toMatch(/^\d+/);
+        expect(String(p.number)).not.toMatch(/^[A-Z]+\./);
+      }
     });
   });
 

@@ -671,10 +671,14 @@ export const roadmapAnalyze: QueryHandler = async (_args, projectDir, workstream
   const phasesDir = planningPaths(projectDir, workstream).phases;
 
   // IMPORTANT: Create regex INSIDE the function to avoid /g lastIndex persistence.
-  // The optional `(?:\[[^\]]+\]\s*)?` group tolerates a `[bracket-token] ` prefix
-  // between the heading hashes and "Phase" (e.g. `### [GSD] Phase 2.01:`),
-  // per phase 2.01 D-03. Non-capturing — does not shift capture indices.
-  const phasePattern = /#{2,4}\s*(?:\[[^\]]+\]\s*)?Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
+  // Route through PHASE_HEADING_PREFIX (GSD.02-04 D-PORT): the bracket alternation
+  // `(?:\[[^\]]+\]\s*(?:Phase\s+)?|Phase\s+)` matches legacy `### Phase 2.01:`, mixed
+  // `### [GSD] Phase 2.01:` (phase 2.01 D-03), AND bracket-native `### [GSD.02] 04:`
+  // (no "Phase" word). Capture indices unchanged (prefix is non-capturing).
+  const phasePattern = new RegExp(
+    String.raw`#{2,4}\s*` + PHASE_HEADING_PREFIX + String.raw`(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)`,
+    'gi',
+  );
   const phases: Array<Record<string, unknown>> = [];
   let match: RegExpExecArray | null;
 
@@ -685,7 +689,10 @@ export const roadmapAnalyze: QueryHandler = async (_args, projectDir, workstream
     // Extract goal from the section
     const sectionStart = match.index;
     const restOfContent = content.slice(sectionStart);
-    const nextHeader = restOfContent.match(/\n#{2,4}\s+Phase\s+\d/i);
+    // GSD.02-04 D-PORT: section boundary must stop at the next bracket heading too.
+    const nextHeader = restOfContent.match(
+      new RegExp(String.raw`\n#{2,4}\s+` + PHASE_HEADING_PREFIX + String.raw`\d`, 'i'),
+    );
     const sectionEnd = nextHeader ? sectionStart + nextHeader.index! : content.length;
     const section = content.slice(sectionStart, sectionEnd);
 
@@ -769,7 +776,11 @@ export const roadmapAnalyze: QueryHandler = async (_args, projectDir, workstream
   const completedPhases = phases.filter(p => p.disk_status === 'complete').length;
 
   // Detect phases in summary list without detail sections (malformed ROADMAP)
-  const checklistPattern = /-\s*\[[ x]\]\s*\*\*Phase\s+(\d+[A-Z]?(?:\.\d+)*)/gi;
+  // GSD.02-04 D-PORT: bracket-aware via PHASE_HEADING_PREFIX (matches **[GSD.02] 04:** too).
+  const checklistPattern = new RegExp(
+    String.raw`-\s*\[[ x]\]\s*\*\*` + PHASE_HEADING_PREFIX + String.raw`(\d+[A-Z]?(?:\.\d+)*)`,
+    'gi',
+  );
   const checklistPhases = new Set<string>();
   let checklistMatch: RegExpExecArray | null;
   while ((checklistMatch = checklistPattern.exec(content)) !== null) {

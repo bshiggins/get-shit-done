@@ -1052,6 +1052,40 @@ describe('roadmapAnalyze', () => {
     expect(typeof data.progress_percent).toBe('number');
   });
 
+  it('parses bracket headings (### [GSD.02] 04:) with no "Phase" word (GSD.02-04 D-PORT)', async () => {
+    const bracketRoadmap = `# Roadmap
+
+## Current Milestone: v2.0 Bracket Model
+
+**Goal:** Bracket-native read path.
+
+- [ ] **[GSD.02] 04: Bracket Read-Path Completion**
+- [ ] **[GSD.02] 05: Next Thing**
+
+### [GSD.02] 04: Bracket Read-Path Completion
+
+**Goal:** Finish the SDK read-path port.
+
+**Depends on:** None
+
+### [GSD.02] 05: Next Thing
+
+**Goal:** Something else.
+`;
+    await writeFile(join(tmpDir, '.planning', 'ROADMAP.md'), bracketRoadmap);
+
+    const result = await roadmapAnalyze([], tmpDir);
+    const data = result.data as Record<string, unknown>;
+    const phases = data.phases as Array<Record<string, unknown>>;
+
+    expect(phases.length).toBe(2);
+    const p4 = phases.find(p => p.number === '04');
+    expect(p4).toBeDefined();
+    expect(p4!.name).toBe('Bracket Read-Path Completion');
+    // section boundary must stop at the next bracket heading (no "Phase" word)
+    expect(p4!.goal).toBe('Finish the SDK read-path port.');
+  });
+
   it('returns error when ROADMAP.md not found', async () => {
     const result = await roadmapAnalyze([], tmpDir);
     const data = result.data as Record<string, unknown>;
