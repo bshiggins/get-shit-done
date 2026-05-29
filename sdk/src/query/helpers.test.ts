@@ -82,6 +82,15 @@ describe('normalizePhaseName', () => {
   it('handles already-padded numbers', () => {
     expect(normalizePhaseName('01')).toBe('01');
   });
+
+  // GSD.02-04 D-IDENT Task 1: accept the canonical dir form `{PROJECT}.{MM}-{phase}`.
+  it('accepts the GSD.02-04 dir form, resolving to the phase token', () => {
+    expect(normalizePhaseName('GSD.02-04')).toBe('04');
+  });
+
+  it('preserves the subphase suffix on the dir form (GSD.02-04.02)', () => {
+    expect(normalizePhaseName('GSD.02-04.02')).toBe('04.02');
+  });
 });
 
 // ─── comparePhaseNum ────────────────────────────────────────────────────────

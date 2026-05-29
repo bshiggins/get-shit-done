@@ -203,8 +203,16 @@ export function escapeRegex(value: string): string {
  */
 export function normalizePhaseName(phase: string): string {
   const str = String(phase);
-  // Strip optional project_code prefix (e.g., 'CK-01' -> '01')
-  const stripped = str.replace(/^[A-Z]{1,6}-(?=\d)/, '');
+  // GSD.02-04 D-IDENT Task 1: accept the canonical dir form `{PROJECT}.{MM}-{phase}`
+  // (e.g. `GSD.02-04` -> `04`, `GSD.02-04.02` -> `04.02`). The `.` in the bracket
+  // prefix defeats the legacy `[A-Z]{1,6}-` strip below, so route it through the
+  // shared dir-token parser first. The milestone (`02`) lives in the prefix and is
+  // intentionally dropped here — callers recover it via getMilestoneFromPhaseId.
+  const bracketDir = str.match(/^[A-Z]{1,6}\.\d+-/i);
+  const stripped = bracketDir
+    ? extractPhaseToken(str)
+    // Strip optional project_code prefix (e.g., 'CK-01' -> '01')
+    : str.replace(/^[A-Z]{1,6}-(?=\d)/, '');
   // Standard numeric phases: 1, 01, 12A, 12.1
   const match = stripped.match(/^(\d+)([A-Z])?((?:\.\d+)*)/i);
   if (match) {
