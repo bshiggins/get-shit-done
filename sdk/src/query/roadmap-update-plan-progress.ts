@@ -111,7 +111,8 @@ export const roadmapUpdatePlanProgress: QueryHandler = async (args, projectDir, 
     });
 
     const planCountPattern = new RegExp(
-      `(#{2,4}\\s*Phase\\s+${phasePattern}(?=[:\\s])(?:(?!\\n#{2,4})[\\s\\S])*?\\*\\*Plans:\\*\\*[ \\t]*)[^\\n]+`,
+      // GSD.02-04 D-PORT: bracket-aware (`### [GSD.02] N:` has no "Phase" word).
+      `(#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*(?:Phase\\s+)?|Phase\\s+)${phasePattern}(?=[:\\s])(?:(?!\\n#{2,4})[\\s\\S])*?\\*\\*Plans:\\*\\*[ \\t]*)[^\\n]+`,
       'i',
     );
     const planCountText = isComplete
@@ -121,7 +122,8 @@ export const roadmapUpdatePlanProgress: QueryHandler = async (args, projectDir, 
 
     if (isComplete) {
       const checkboxPattern = new RegExp(
-        `(-\\s*\\[)[ ](\\]\\s*.*Phase\\s+${phasePattern}[:\\s][^\\n]*)`,
+        // GSD.02-04 D-PORT: bracket-aware (`- [ ] [GSD.02] N:` has no "Phase" word).
+        `(-\\s*\\[)[ ](\\]\\s*.*(?:\\[[^\\]]+\\]\\s*(?:Phase\\s+)?|Phase\\s+)${phasePattern}[:\\s][^\\n]*)`,
         'i',
       );
       roadmapContent = replaceInCurrentMilestone(

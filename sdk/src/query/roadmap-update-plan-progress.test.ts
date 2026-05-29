@@ -112,6 +112,41 @@ describe('roadmapUpdatePlanProgress', () => {
     expect(updated).toContain('- [x] 03-01-PLAN.md');
   });
 
+  it('updates BRACKET-heading ROADMAP entries (GSD.02-04 D-PORT)', async () => {
+    const { roadmapUpdatePlanProgress } = await import('./roadmap-update-plan-progress.js');
+
+    const roadmap = [
+      '# Roadmap',
+      '',
+      '## Current Milestone: v3.0',
+      '',
+      '- [ ] **[GSD.02] 03: build** - build it',
+      '',
+      '### [GSD.02] 03: build',
+      '',
+      '**Goal:** Build it',
+      '**Plans:** 0 plans',
+      '- [ ] 03-01-PLAN.md',
+      '',
+    ].join('\n');
+
+    const { roadmapPath } = await setupProject({
+      roadmap,
+      phaseDir: '03-build',
+      plans: ['03-01-PLAN.md'],
+      summaries: ['03-01-SUMMARY.md'],
+    });
+
+    await roadmapUpdatePlanProgress(['03'], tmpDir, undefined);
+
+    const updated = await readFile(roadmapPath, 'utf-8');
+
+    // 124: phase checkbox flips on a bracket heading
+    expect(updated).toMatch(/- \[x\] \*\*\[GSD\.02\] 03: build\*\* - build it \(completed \d{4}-\d{2}-\d{2}\)/);
+    // 114: plan-count text updates under a bracket heading
+    expect(updated).toContain('**Plans:** 1/1 plans complete');
+  });
+
   it('does not overwrite plan bullet list when **Plans:** is on its own line (regression #2728 propagation)', async () => {
     const { roadmapUpdatePlanProgress } = await import('./roadmap-update-plan-progress.js');
 
