@@ -9,7 +9,7 @@ import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { progressJson, determinePhaseStatus } from './progress.js';
+import { progressJson, statsJson, determinePhaseStatus } from './progress.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
@@ -171,5 +171,25 @@ describe('progressJson', () => {
 
     expect(phases[0].number).toBe('02');
     expect(phases[1].number).toBe('10');
+  });
+});
+
+describe('statsJson bracket headings (GSD.02-04 D-PORT)', () => {
+  it('includes a BRACKET-heading roadmap-only phase via the heading scan', async () => {
+    // Phase 05 has a bracket ROADMAP heading but NO disk dir — statsJson can
+    // only surface it through the heading scan, which mandated `Phase\s+` before
+    // the fix.
+    await writeFile(
+      join(tmpDir, '.planning', 'ROADMAP.md'),
+      '## v1.0: Milestone\n\n### [GSD.02] 05: Bracket Only\n',
+    );
+
+    const result = await statsJson([], tmpDir);
+    const data = result.data as Record<string, unknown>;
+    const phases = data.phases as Array<Record<string, unknown>>;
+
+    const p = phases.find(ph => ph.name === 'Bracket Only');
+    expect(p).toBeDefined();
+    expect(p?.status).toBe('Not Started');
   });
 });

@@ -202,7 +202,8 @@ export const statsJson: QueryHandler = async (args, projectDir, workstream) => {
 
   try {
     const roadmapContent = await extractCurrentMilestone(await readFile(roadmapPath, 'utf-8'), projectDir, workstream);
-    const headingPattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
+    // GSD.02-04 D-PORT: bracket-aware (`### [GSD.02] N:` has no "Phase" word).
+    const headingPattern = /#{2,4}\s*(?:\[[^\]]+\]\s*(?:Phase\s+)?|Phase\s+)(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
     let match: RegExpExecArray | null;
     while ((match = headingPattern.exec(roadmapContent)) !== null) {
       const key = normalizePhaseName(match[1]);
