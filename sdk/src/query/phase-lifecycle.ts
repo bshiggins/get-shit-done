@@ -1186,10 +1186,12 @@ export const phaseComplete: QueryHandler = async (args, projectDir, workstream) 
   if (existsSync(paths.roadmap)) {
     await readModifyWriteRoadmapMd(projectDir, async (roadmapContent) => {
       const phaseEscaped = escapeRegex(phaseNum);
+      // GSD.02-04 D-PORT: bracket-aware heading prefix (matches emit-side :385).
+      const headingAlt = '(?:Phase\\s+|\\[[A-Z][A-Z0-9]*\\.\\d+\\]\\s+)';
 
       // Checkbox: - [ ] Phase N: -> - [x] Phase N: (...completed DATE)
       const checkboxPattern = new RegExp(
-        `(-\\s*\\[)[ ](\\]\\s*.*Phase\\s+${phaseEscaped}[:\\s][^\\n]*)`,
+        `(-\\s*\\[)[ ](\\]\\s*.*${headingAlt}${phaseEscaped}[:\\s][^\\n]*)`,
         'i',
       );
       roadmapContent = replaceInCurrentMilestone(roadmapContent, checkboxPattern, `$1x$2 (completed ${today})`);
@@ -1215,7 +1217,7 @@ export const phaseComplete: QueryHandler = async (args, projectDir, workstream) 
 
       // Update plan count in phase section
       const planCountPattern = new RegExp(
-        `(#{2,4}\\s*Phase\\s+${phaseEscaped}(?:(?!\\n#{2,4})[\\s\\S])*?\\*\\*Plans:\\*\\*[ \\t]*)[^\\n]+`,
+        `(#{2,4}\\s*${headingAlt}${phaseEscaped}(?:(?!\\n#{2,4})[\\s\\S])*?\\*\\*Plans:\\*\\*[ \\t]*)[^\\n]+`,
         'i',
       );
       roadmapContent = replaceInCurrentMilestone(
@@ -1240,7 +1242,7 @@ export const phaseComplete: QueryHandler = async (args, projectDir, workstream) 
       if (existsSync(reqPath)) {
         const currentMilestoneRoadmap = await extractCurrentMilestone(roadmapContent, projectDir);
         const phaseSectionMatch = currentMilestoneRoadmap.match(
-          new RegExp(`(#{2,4}\\s*Phase\\s+${phaseEscaped}[:\\s][\\s\\S]*?)(?=#{2,4}\\s*Phase\\s+|$)`, 'i'),
+          new RegExp(`(#{2,4}\\s*${headingAlt}${phaseEscaped}[:\\s][\\s\\S]*?)(?=#{2,4}\\s*${headingAlt}|$)`, 'i'),
         );
 
         const sectionText = phaseSectionMatch ? phaseSectionMatch[1] : '';
@@ -1327,7 +1329,8 @@ export const phaseComplete: QueryHandler = async (args, projectDir, workstream) 
       const roadmapForPhases = completedPhaseInPrimaryMilestone
         ? await extractCurrentMilestone(roadmapContent, projectDir)
         : roadmapContent;
-      const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
+      // GSD.02-04 D-PORT: bracket-aware next-phase scan (matches emit-side :385).
+      const phasePattern = /#{2,4}\s*(?:Phase\s+|\[[A-Z][A-Z0-9]*\.\d+\]\s+)(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
       let pm: RegExpExecArray | null;
       while ((pm = phasePattern.exec(roadmapForPhases)) !== null) {
         if (comparePhaseNum(pm[1], phaseNum) > 0) {

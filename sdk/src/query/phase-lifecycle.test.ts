@@ -1412,6 +1412,93 @@ const REQUIREMENTS_FOR_COMPLETE = `# Requirements
 | FINAL-01 | Phase 11 | Pending |
 `;
 
+// GSD.02-04 D-PORT: bracket-heading variant of ROADMAP_FOR_COMPLETE.
+const BRACKET_ROADMAP_FOR_COMPLETE = `# Roadmap
+
+## Current Milestone: v3.0 SDK-First Migration
+
+| Phase | Plans | Status | Completed |
+|-------|-------|--------|-----------|
+| 9.    | 3/3   | Complete | 2026-04-01 |
+| 10.   | 0/3   | In Progress |  |
+| 11.   | 0/2   | Not Started |  |
+
+- [x] [GSD.02] 09: Foundation (completed 2026-04-01)
+- [ ] [GSD.02] 10: Read-Only Queries
+- [ ] [GSD.02] 11: Final Phase
+
+### [GSD.02] 09: Foundation
+
+**Goal:** Build foundation
+**Requirements**: FOUND-01, FOUND-02
+**Plans:** 3/3 plans complete
+
+### [GSD.02] 10: Read-Only Queries
+
+**Goal:** Port queries
+**Requirements**: QUERY-01
+**Plans:** 3 plans
+
+Plans:
+- [x] 10-01 (Query setup)
+- [x] 10-02 (Query core)
+- [ ] 10-03 (Query tests)
+
+### [GSD.02] 11: Final Phase
+
+**Goal:** Final work
+**Requirements**: FINAL-01
+**Plans:** 2 plans
+`;
+
+describe('phaseComplete bracket ROADMAP (GSD.02-04 D-PORT)', () => {
+  it('flips checkbox + plan count + REQUIREMENTS on bracket headings (1192/1218/1243)', async () => {
+    const { phaseComplete } = await import('./phase-lifecycle.js');
+    await setupTestProject(tmpDir, {
+      roadmap: BRACKET_ROADMAP_FOR_COMPLETE,
+      state: STATE_FOR_COMPLETE,
+      phases: ['09-foundation', '10-read-only-queries', '11-final-phase'],
+    });
+    const p10Dir = join(tmpDir, '.planning', 'phases', '10-read-only-queries');
+    for (const f of ['10-01-PLAN.md', '10-02-PLAN.md', '10-03-PLAN.md', '10-01-SUMMARY.md', '10-02-SUMMARY.md', '10-03-SUMMARY.md']) {
+      await writeFile(join(p10Dir, f), 'x', 'utf-8');
+    }
+    await writeFile(join(tmpDir, '.planning', 'REQUIREMENTS.md'), REQUIREMENTS_FOR_COMPLETE, 'utf-8');
+
+    await phaseComplete(['10'], tmpDir);
+
+    const roadmap = await readFile(join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+    // 1192: bracket checkbox flipped
+    expect(roadmap).toMatch(/- \[x\]\s*.*\[GSD\.02\] 10: Read-Only Queries/);
+    // 1218: plan-count text updated under bracket heading
+    expect(roadmap).toContain('3/3 plans complete');
+
+    const req = await readFile(join(tmpDir, '.planning', 'REQUIREMENTS.md'), 'utf-8');
+    // 1243: section extraction found QUERY-01 under the bracket heading → checkbox flipped
+    expect(req).toMatch(/\[x\].*\*\*QUERY-01\*\*/);
+  });
+
+  it('detects next phase from a bracket ROADMAP heading when not on disk (1330)', async () => {
+    const { phaseComplete } = await import('./phase-lifecycle.js');
+    // Dir 11 deliberately absent — next phase can only come from the ROADMAP fallback.
+    await setupTestProject(tmpDir, {
+      roadmap: BRACKET_ROADMAP_FOR_COMPLETE,
+      state: STATE_FOR_COMPLETE,
+      phases: ['09-foundation', '10-read-only-queries'],
+    });
+    const p10Dir = join(tmpDir, '.planning', 'phases', '10-read-only-queries');
+    await writeFile(join(p10Dir, '10-01-PLAN.md'), 'x', 'utf-8');
+    await writeFile(join(p10Dir, '10-01-SUMMARY.md'), 'x', 'utf-8');
+    await writeFile(join(tmpDir, '.planning', 'REQUIREMENTS.md'), REQUIREMENTS_FOR_COMPLETE, 'utf-8');
+
+    const result = await phaseComplete(['10'], tmpDir);
+    const data = result.data as Record<string, unknown>;
+
+    expect(data.next_phase).toBe('11');
+    expect(data.is_last_phase).toBe(false);
+  });
+});
+
 describe('phaseComplete', () => {
   it('marks phase checkbox, updates progress table, and plan count in ROADMAP.md', async () => {
     const { phaseComplete } = await import('./phase-lifecycle.js');
