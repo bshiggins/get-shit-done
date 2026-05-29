@@ -901,6 +901,25 @@ describe('roadmapGetPhase', () => {
     expect(data.phase_number).toBe('999');
   });
 
+  // GSD.02-04 D-IDENT Task 3: 0*-padding tolerance — an unpadded arg resolves a
+  // PADDED bracket heading, and an ambiguous 02-04 stays cleanly not-found.
+  it('resolves padding-agnostically against a bracket heading (T3)', async () => {
+    const roadmap = `# Roadmap\n\n## v2.0: Bracket Milestone\n\n### [GSD.02] 04: Next\n\n**Goal**: Next goal.\n`;
+    await writeFile(join(tmpDir, '.planning', 'ROADMAP.md'), roadmap);
+    await writeFile(join(tmpDir, '.planning', 'STATE.md'), `---\nmilestone: v2.0\n---\n# State\n`);
+
+    const unpadded = await roadmapGetPhase(['4'], tmpDir);
+    expect((unpadded.data as Record<string, unknown>).found).toBe(true);
+    expect((unpadded.data as Record<string, unknown>).phase_name).toBe('Next');
+
+    const padded = await roadmapGetPhase(['04'], tmpDir);
+    expect((padded.data as Record<string, unknown>).found).toBe(true);
+
+    // ambiguous bare 02-04 must NOT silently resolve to phase 02 — stays not-found
+    const ambiguous = await roadmapGetPhase(['02-04'], tmpDir);
+    expect((ambiguous.data as Record<string, unknown>).found).toBe(false);
+  });
+
   it('throws GSDError when no phase number provided', async () => {
     await expect(roadmapGetPhase([], tmpDir)).rejects.toThrow();
   });

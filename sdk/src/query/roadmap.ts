@@ -631,7 +631,12 @@ export const roadmapGetPhase: QueryHandler = async (args, projectDir, workstream
   }
 
   const milestoneContent = await extractCurrentMilestone(rawContent, projectDir, workstream);
-  const escapedPhase = escapeRegex(phaseNum);
+  // GSD.02-04 D-IDENT Task 3: 0*-padding tolerance so an unpadded arg (`4`) resolves
+  // a padded heading (`[GSD.02] 04:`) and vice-versa. Strip leading zeros then emit a
+  // `0*` prefix (per core.cjs:680). NOT routed through normalizePhaseName on purpose:
+  // that would import the `02-04` -> `02` truncation, making this resolver silently
+  // resolve phase 02 instead of cleanly whiffing on the ambiguous id.
+  const escapedPhase = `0*${escapeRegex(String(phaseNum).replace(/^0+(?=\d)/, ''))}`;
 
   // Search the current milestone slice first, then fall back to full roadmap.
   const fullContent = stripShippedMilestones(rawContent);
