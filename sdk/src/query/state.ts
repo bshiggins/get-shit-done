@@ -46,7 +46,8 @@ export async function getMilestonePhaseFilter(projectDir: string, workstream?: s
   try {
     const roadmapContent = await readFile(planningPaths(projectDir, workstream).roadmap, 'utf-8');
     const roadmap = await extractCurrentMilestone(roadmapContent, projectDir, workstream);
-    const phasePattern = /#{2,4}\s*Phase\s+([\w][\w.-]*)\s*:/gi;
+    // GSD.02-04 D-PORT: bracket-aware (`### [GSD.02] N:` has no "Phase" word).
+    const phasePattern = /#{2,4}\s*(?:\[[^\]]+\]\s*(?:Phase\s+)?|Phase\s+)([\w][\w.-]*)\s*:/gi;
     let m: RegExpExecArray | null;
     while ((m = phasePattern.exec(roadmap)) !== null) {
       milestonePhaseNums.add(m[1]);

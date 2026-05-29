@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 // Will be imported once implemented
-import { stateJson, stateGet, stateSnapshot } from './state.js';
+import { stateJson, stateGet, stateSnapshot, getMilestonePhaseFilter } from './state.js';
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -529,6 +529,28 @@ Status: planning
 });
 
 // ─── Regression: #3275 CR — fmScalar handles numeric/boolean YAML scalars ───
+
+describe('getMilestonePhaseFilter — GSD.02-04 D-PORT bracket headings', () => {
+  it('counts phases under a BRACKET-heading milestone section', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gsd-mpf-'));
+    await mkdir(join(dir, '.planning'), { recursive: true });
+    await writeFile(
+      join(dir, '.planning', 'STATE.md'),
+      `---\nmilestone: v1.0\n---\n\n# State\n`,
+      'utf-8',
+    );
+    await writeFile(
+      join(dir, '.planning', 'ROADMAP.md'),
+      `## Milestone v1.0 — Test\n\n### [GSD.02] 03: Foo\n\n### [GSD.02] 04: Bar\n`,
+      'utf-8',
+    );
+
+    const filter = await getMilestonePhaseFilter(dir);
+    expect(filter.phaseCount).toBe(2);
+
+    await rm(dir, { recursive: true, force: true });
+  });
+});
 
 describe('stateSnapshot — CR #3275 fmScalar non-string scalar coercion', () => {
   it('treats numeric current_phase as string "19", not missing', async () => {
