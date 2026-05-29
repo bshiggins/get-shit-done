@@ -47,6 +47,25 @@ describe('checkPhaseReady', () => {
     });
   });
 
+  it('detects UI indicators on a BRACKET roadmap heading (GSD.02-04 D-PORT)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gsd-pr-'));
+    await mkdir(join(dir, '.planning'), { recursive: true });
+    await writeFile(
+      join(dir, '.planning', 'STATE.md'),
+      `---\nmilestone: v1.0\n---\n\n# State\n`,
+      'utf-8',
+    );
+    await writeFile(
+      join(dir, '.planning', 'ROADMAP.md'),
+      `## Milestone v1.0 — Test\n\n### [GSD.02] 03: Dashboard UI\n\n**Goal:** Test goal\n\n`,
+      'utf-8',
+    );
+    const phaseDir = join(dir, '.planning', 'phases', '03-dashboard-ui');
+    await mkdir(phaseDir, { recursive: true });
+    const { data } = await checkPhaseReady(['3'], dir);
+    expect((data as Record<string, unknown>).has_ui_indicators).toBe(true);
+  });
+
   it('returns plan when context exists but no plans', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'gsd-pr-'));
     await writeMinimalRoadmap(dir);

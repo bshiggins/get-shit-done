@@ -31,8 +31,9 @@ async function roadmapPhaseLineHasUiIndicators(
   } catch {
     return false;
   }
+  // GSD.02-04 D-PORT: bracket-aware heading match (`### [GSD.02] N:` has no "Phase" word).
   const re = new RegExp(
-    `#{2,4}\\s*Phase\\s+${escapeRegex(phaseNum)}\\s*:[^\\n]*`,
+    `#{2,4}\\s*(?:\\[[^\\]]+\\]\\s*(?:Phase\\s+)?|Phase\\s+)${escapeRegex(phaseNum)}\\s*:[^\\n]*`,
     'i',
   );
   const m = content.match(re);
