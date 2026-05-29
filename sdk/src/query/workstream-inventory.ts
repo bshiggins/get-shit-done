@@ -49,7 +49,8 @@ function readSubdirectories(dir: string): string[] {
 export function countRoadmapPhases(roadmapPath: string, fallbackCount: number): number {
   try {
     const roadmapContent = readFileSync(roadmapPath, 'utf-8');
-    const matches = roadmapContent.match(/^#{2,4}\s+Phase\s+[\w][\w.-]*/gm);
+    // GSD.02-04 D-PORT: bracket-aware (`### [GSD.02] N:` has no "Phase" word).
+    const matches = roadmapContent.match(/^#{2,4}\s+(?:\[[^\]]+\]\s*(?:Phase\s+)?|Phase\s+)[\w][\w.-]*/gm);
     return matches ? matches.length : fallbackCount;
   } catch {
     return fallbackCount;
