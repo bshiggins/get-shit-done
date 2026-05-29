@@ -134,7 +134,8 @@ async function resolveAgentSkillPayloadAgents(
  */
 function extractCheckboxStates(content: string): Map<string, boolean> {
   const states = new Map<string, boolean>();
-  const pattern = /-\s*\[(x| )\]\s*.*Phase\s+(\d+[A-Z]?(?:\.\d+)*)[:\s]/gi;
+  // GSD.02-04 D-PORT: bracket-aware (`- [x] [GSD.02] N:` has no "Phase" word).
+  const pattern = /-\s*\[(x| )\]\s*.*(?:\[[^\]]+\]\s*(?:Phase\s+)?|Phase\s+)(\d+[A-Z]?(?:\.\d+)*)[:\s]/gi;
   let m: RegExpExecArray | null;
   while ((m = pattern.exec(content)) !== null) {
     states.set(m[2], m[1].toLowerCase() === 'x');
@@ -149,7 +150,8 @@ function extractCheckboxStates(content: string): Map<string, boolean> {
  */
 function extractTerminalStatusLabels(content: string): Set<string> {
   const terminal = new Set<string>();
-  const headingPattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
+  // GSD.02-04 D-PORT: bracket-aware (`### [GSD.02] N:` has no "Phase" word).
+  const headingPattern = /#{2,4}\s*(?:\[[^\]]+\]\s*(?:Phase\s+)?|Phase\s+)(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
   const terminalRe = /(?:\(|\*\*)\s*(SHIPPED|COMPLETE|DEFERRED|SUPERSEDED|MERGED\s+INTO|FOLDED\s+INTO)\b/i;
   let m: RegExpExecArray | null;
   while ((m = headingPattern.exec(content)) !== null) {
@@ -362,7 +364,8 @@ export const initProgress: QueryHandler = async (_args, projectDir, workstream) 
   try {
     const rawRoadmap = await readFile(paths.roadmap, 'utf-8');
     const roadmapContent = await extractCurrentMilestone(rawRoadmap, projectDir, workstream);
-    const headingPattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
+    // GSD.02-04 D-PORT: bracket-aware (`### [GSD.02] N:` has no "Phase" word).
+    const headingPattern = /#{2,4}\s*(?:\[[^\]]+\]\s*(?:Phase\s+)?|Phase\s+)(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
     let hm: RegExpExecArray | null;
     while ((hm = headingPattern.exec(roadmapContent)) !== null) {
       const pNum = hm[1];
@@ -537,7 +540,8 @@ export const initManager: QueryHandler = async (_args, projectDir, workstream) =
   // Pre-extract checkbox states in a single pass (shared helper — #2646)
   const checkboxStates = extractCheckboxStates(content);
 
-  const phasePattern = /#{2,4}\s*Phase\s+(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
+  // GSD.02-04 D-PORT: bracket-aware (`### [GSD.02] N:` has no "Phase" word).
+  const phasePattern = /#{2,4}\s*(?:\[[^\]]+\]\s*(?:Phase\s+)?|Phase\s+)(\d+[A-Z]?(?:\.\d+)*)\s*:\s*([^\n]+)/gi;
   const phases: Record<string, unknown>[] = [];
   let pMatch: RegExpExecArray | null;
 
@@ -547,7 +551,8 @@ export const initManager: QueryHandler = async (_args, projectDir, workstream) =
 
     const sectionStart = pMatch.index;
     const restOfContent = content.slice(sectionStart);
-    const nextHeader = restOfContent.match(/\n#{2,4}\s+Phase\s+\d/i);
+    // GSD.02-04 D-PORT: bracket-aware section boundary (`### [GSD.02] N`).
+    const nextHeader = restOfContent.match(/\n#{2,4}\s+(?:\[[^\]]+\]\s*(?:Phase\s+)?|Phase\s+)\d/i);
     const sectionEnd = nextHeader ? sectionStart + (nextHeader.index ?? 0) : content.length;
     const section = content.slice(sectionStart, sectionEnd);
 

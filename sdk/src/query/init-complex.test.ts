@@ -630,3 +630,70 @@ describe('initManager workstream (#2731)', () => {
     }
   });
 });
+
+// ── GSD.02-04 D-PORT: bracket-heading read-path (init-complex) ───────────────
+describe('init-complex bracket ROADMAP (GSD.02-04 D-PORT)', () => {
+  async function writeBracketRoadmap(lines: string[]): Promise<void> {
+    await writeFile(join(tmpDir, '.planning', 'ROADMAP.md'), ['# Roadmap', '', '## v3.0: SDK-First Migration', '', ...lines, ''].join('\n'));
+  }
+
+  it('initManager extracts phases from BRACKET headings and bounds sections (540 + 550)', async () => {
+    // Phase 09 has NO goal; phase 10 has one. If the next-heading lookahead (550)
+    // is bracket-blind, phase 09's section runs to EOF and steals phase 10's goal.
+    await writeBracketRoadmap([
+      '### [GSD.02] 09: Foundation',
+      '',
+      '### [GSD.02] 10: Read-Only Queries',
+      '',
+      '**Goal:** Implement queries',
+    ]);
+
+    const data = (await initManager([], tmpDir)).data as Record<string, unknown>;
+    const phases = data.phases as Record<string, unknown>[];
+
+    // 540: both bracket headings parsed
+    expect(phases.map(p => p.number).sort()).toEqual(['09', '10']);
+    // 550: phase 09 section bounded — goal NOT bled from phase 10
+    expect(phases.find(p => p.number === '09')?.goal).toBeNull();
+    expect(phases.find(p => p.number === '10')?.goal).toBe('Implement queries');
+  });
+
+  it('initProgress includes a BRACKET roadmap-only phase with no disk dir (365)', async () => {
+    await writeBracketRoadmap([
+      '### [GSD.02] 09: Foundation',
+      '',
+      '### [GSD.02] 11: Future Phase',
+    ]);
+
+    const data = (await initProgress([], tmpDir)).data as Record<string, unknown>;
+    const phases = data.phases as Record<string, unknown>[];
+    // Phase 11 has no dir — it can only appear via the ROADMAP heading scan.
+    expect(phases.find(p => p.number === '11')).toBeDefined();
+  });
+
+  it('initProgress honors a BRACKET terminal label (COMPLETE) over disk in_progress (152)', async () => {
+    // Phase 10 on disk = plan, no summary = in_progress. Terminal label forces complete.
+    await writeBracketRoadmap([
+      '### [GSD.02] 10: Read-Only Queries (COMPLETE)',
+    ]);
+
+    const data = (await initProgress([], tmpDir)).data as Record<string, unknown>;
+    const phases = data.phases as Record<string, unknown>[];
+    const p10 = phases.find(p => (p.number as string).replace(/^0+/, '') === '10');
+    expect(p10?.status).toBe('complete');
+  });
+
+  it('initProgress honors a BRACKET [x] checkbox over disk in_progress (137)', async () => {
+    // Phase 10 on disk = in_progress; the [x] checkbox is the authoritative signal.
+    await writeBracketRoadmap([
+      '### [GSD.02] 10: Read-Only Queries',
+      '',
+      '- [x] [GSD.02] 10: Read-Only Queries',
+    ]);
+
+    const data = (await initProgress([], tmpDir)).data as Record<string, unknown>;
+    const phases = data.phases as Record<string, unknown>[];
+    const p10 = phases.find(p => (p.number as string).replace(/^0+/, '') === '10');
+    expect(p10?.status).toBe('complete');
+  });
+});
