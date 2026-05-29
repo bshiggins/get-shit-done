@@ -430,6 +430,33 @@ describe('initPlanPhase', () => {
     expect(data.phase_number).toBe('09');
   });
 
+  // GSD.02-04 D-IDENT Task 4: the command/resolver interface is convention-correct.
+  // Self-contained bracket fixture (the shared beforeEach is legacy-form).
+  it('resolves bracket forms and rejects the ambiguous 02-04 footgun', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gsd-init-bracket-'));
+    await mkdir(join(dir, '.planning', 'phases', 'GSD.02-02-foo'), { recursive: true });
+    await mkdir(join(dir, '.planning', 'phases', 'GSD.02-04-bar'), { recursive: true });
+    await writeFile(join(dir, '.planning', 'STATE.md'), `---\nmilestone: v2.0\n---\n# Project State\n`);
+    await writeFile(join(dir, '.planning', 'ROADMAP.md'),
+      `# Roadmap\n\n## v2.0: Bracket Milestone\n\n### [GSD.02] 02: Foo\n\n**Goal:** foo\n\n### [GSD.02] 04: Bar\n\n**Goal:** bar\n`);
+    await writeFile(join(dir, '.planning', 'config.json'), JSON.stringify({ model_profile: 'balanced', project_code: 'GSD' }));
+
+    // dir form resolves to phase 04
+    const qualified = await initPlanPhase(['GSD.02-04'], dir);
+    expect((qualified.data as Record<string, unknown>).phase_found).toBe(true);
+    expect((qualified.data as Record<string, unknown>).phase_number).toBe('04');
+
+    // unpadded bare phase resolves to 04 (padding-agnostic)
+    const bare = await initPlanPhase(['4'], dir);
+    expect((bare.data as Record<string, unknown>).phase_found).toBe(true);
+    expect((bare.data as Record<string, unknown>).phase_number).toBe('04');
+
+    // the footgun: ambiguous 02-04 raises an explicit error, NEVER silently GSD.02-02
+    await expect(initPlanPhase(['02-04'], dir)).rejects.toThrow(/Ambiguous phase id '02-04'/);
+
+    await rm(dir, { recursive: true, force: true });
+  });
+
   it('accepts --phase=value flag form for existing phase (#3387)', async () => {
     const result = await initPlanPhase(['--phase=9'], tmpDir);
     const data = result.data as Record<string, unknown>;
