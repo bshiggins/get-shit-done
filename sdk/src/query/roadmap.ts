@@ -293,13 +293,23 @@ export async function extractCurrentMilestone(content: string, projectDir: strin
   const currentVersionMatch = version ? version.match(/v(\d+(?:\.\d+)+)/i) : null;
   const currentVersionStr = currentVersionMatch ? currentVersionMatch[1] : '';
 
-  // Exclude phase headings (e.g. "### Phase 12: v1.0 Tech-Debt Closure") from
-  // being treated as milestone boundaries just because they mention vX.Y in
-  // the title. Phase headings always start with the literal `Phase `. See #2619.
+  // Exclude phase headings from being treated as milestone boundaries just
+  // because they mention vX.Y or carry a status emoji in the title. Two phase
+  // heading forms exist:
+  //   - legacy:  "### Phase 12: v1.0 Tech-Debt Closure" (literal `Phase `, #2619)
+  //   - bracket: "### [GSD.02] 05: v1.0 Tech-Debt Closure" (integer-bearing
+  //     bracket token; no `Phase` word — phase-id-convention.md). A milestone
+  //     heading is the project-only bracket `## [GSD] v2.0 …` (no `.NN`
+  //     integer), so the integer in the bracket is the structural
+  //     discriminator, not the version. The version is incidental and no
+  //     longer required on milestone headings — detection still keys on the
+  //     emoji + (optional) version alternation below.
   const nextMilestoneRegex = new RegExp(
-    `^#{1,${headingLevel}}\\s+(?!Phase\\s+\\S)(?:.*v(\\d+(?:\\.\\d+)+)[^\\n]*|.*(?:✅|📋|🚧|🟡))`,
+    `^#{1,${headingLevel}}\\s+(?!Phase\\s+\\S)(?!\\[[A-Z][A-Z0-9]*\\.\\d)(?:.*v(\\d+(?:\\.\\d+)+)[^\\n]*|.*(?:✅|📋|🚧|🟡))`,
     // `i` flag ensures the `(?!Phase\s+\S)` lookahead matches PHASE/phase too
-    // (CodeRabbit follow-up on #2619).
+    // (CodeRabbit follow-up on #2619). The `(?!\[[A-Z]…\.\d)` lookahead
+    // excludes integer-bearing bracket phase headings while leaving the
+    // project-only `[GSD]` milestone bracket eligible.
     'gmi'
   );
 
@@ -344,7 +354,7 @@ export async function extractCurrentMilestone(content: string, projectDir: strin
       // doesn't terminate the block prematurely.
       const afterPdHeading = content.slice(pdStart + pdHeadingLen);
       const nextRealMilestoneRegex = new RegExp(
-        `^#{1,${pdLevel}}\\s+(?!Phase\\s+\\S)(?!Phase\\s+Details\\b)(?:.*v(\\d+(?:\\.\\d+)+)[^\\n]*|.*(?:✅|📋|🚧|🟡))`,
+        `^#{1,${pdLevel}}\\s+(?!Phase\\s+\\S)(?!Phase\\s+Details\\b)(?!\\[[A-Z][A-Z0-9]*\\.\\d)(?:.*v(\\d+(?:\\.\\d+)+)[^\\n]*|.*(?:✅|📋|🚧|🟡))`,
         'gmi'
       );
       let pdEnd = content.length;

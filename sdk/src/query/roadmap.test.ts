@@ -403,6 +403,72 @@ describe('extractCurrentMilestone', () => {
     expect(result).toContain('### Phase 19: Security Audit');
   });
 
+  // ─── Bracket model: integer-bearing bracket phase heading must not truncate ───
+  it('bracket: does not truncate at a bracket phase heading containing vX.Y or emoji', async () => {
+    // Under the bracket model phase headings are "### [GSD.02] 12: …" with no
+    // literal `Phase` word, so the #2619 `(?!Phase\s+\S)` guard does not
+    // exclude them. A bracket phase heading that mentions a version (or carries
+    // a status emoji) would otherwise be mistaken for a milestone boundary and
+    // truncate the slice early. The structural discriminator is the bracket's
+    // integer: `[GSD.02]` (phase) is excluded; the project-only `[GSD]`
+    // milestone bracket stays eligible.
+    const roadmapBracketPhaseVersion = `# ROADMAP
+
+## Phases
+
+### 🚧 v1.1 Launch-Ready (In Progress)
+
+### [GSD.02] 11: Structured Logging
+**Goal**: Add structured logging
+
+### [GSD.02] 12: v1.0 Tech-Debt Closure 🚧
+**Goal**: Close out v1.0 debt
+
+### [GSD.02] 19: Security Audit
+**Goal**: Full security audit
+`;
+    const state = `---\nmilestone: v1.1\n---\n# State\n`;
+    await writeFile(join(tmpDir, '.planning', 'STATE.md'), state);
+    await writeFile(join(tmpDir, '.planning', 'ROADMAP.md'), roadmapBracketPhaseVersion);
+
+    const result = await extractCurrentMilestone(roadmapBracketPhaseVersion, tmpDir);
+
+    // Both later bracket phases must survive — the slice cannot be truncated at
+    // "### [GSD.02] 12: v1.0 Tech-Debt Closure 🚧".
+    expect(result).toContain('### [GSD.02] 12: v1.0 Tech-Debt Closure');
+    expect(result).toContain('### [GSD.02] 19: Security Audit');
+  });
+
+  // ─── Bracket model: a real project-only bracket milestone still bounds the slice ───
+  it('bracket: stops at a project-only [GSD] milestone boundary', async () => {
+    // The fix must not over-exclude: the project-only bracket milestone heading
+    // "## [GSD] v2.0 …" (no `.NN` integer) is a genuine boundary and must still
+    // terminate the active-milestone slice, so a later milestone's phases do
+    // not leak into the active one.
+    const roadmapBracketMilestoneBoundary = `# ROADMAP
+
+## Phases
+
+### 🚧 v1.1 Launch-Ready (In Progress)
+
+### [GSD.02] 11: Structured Logging
+**Goal**: Add structured logging
+
+## [GSD] v2.0 Next Milestone (Planned)
+
+### [GSD.03] 20: Future Work
+**Goal**: Should not leak into v1.1
+`;
+    const state = `---\nmilestone: v1.1\n---\n# State\n`;
+    await writeFile(join(tmpDir, '.planning', 'STATE.md'), state);
+    await writeFile(join(tmpDir, '.planning', 'ROADMAP.md'), roadmapBracketMilestoneBoundary);
+
+    const result = await extractCurrentMilestone(roadmapBracketMilestoneBoundary, tmpDir);
+
+    expect(result).toContain('### [GSD.02] 11: Structured Logging');
+    expect(result).not.toContain('### [GSD.03] 20: Future Work');
+  });
+
   // ─── Bug #2641: <details><summary>vX.Y …</summary> not recognized as anchor ───
   it('bug-2641: finds active milestone wrapped in <details><summary>vX.Y …</summary>', async () => {
     // Many projects (GitHub-friendly collapse) wrap the active milestone's

@@ -71,3 +71,8 @@ vendor/
 tmp/
 .worktrees
 .envrc
+
+# >>> claude-context-mirror >>>
+# Managed by ~/.claude/skills/vision-refresh/scripts/mirror.sh — do not edit.
+.claude/context/
+# <<< claude-context-mirror <<<
